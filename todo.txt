@@ -1,0 +1,18 @@
+>>> NOTES:
+- From the osu! map editor, you can "Open .osu in Notepad" (example_osu_file.txt - taken from "Sentou de Pinch! [nebu...]")
+- Using a queue for reaction time is perfectly valid! Values would be stored exclusively in the state space, NOT the observation space.
+- Ablation studies will be very interesting in late-phase!! (e.g. I suspect that reaction time removal/adjustment alone will make the policy unrecognizably different)
+
+>>> TODO:
+- Determine a tentative state space. Consider what I actually need to do with a state.
+- Design a basic 5~10 circle test map (directly; as a state)
+- Research and implement osu! hit mechanics
+- Consider reward function options (hit/miss, smooth hit/miss, accuracy-based, score-based, pp-based?)
+- Research and implement (lazer) notelock
+    > CONVERSION <
+- Implement circle conversion
+- Ignore spinners??
+- Research how osu! determines the slider shape
+- Research how osu! determines the time and position of each type of slider tick (slider end, slider tick, and slider reverse tick)
+- Research the aim window of each type of slider tick (I believe they're all the same?)
+- Implement slider conversion

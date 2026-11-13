@@ -1,0 +1,214 @@
+
+import gymnasium as gym
+from gymnasium import spaces
+import numpy as np
+import pygame # for visualization
+
+from convert import load_osu_beatmap, generate_osu_beatmap
+
+
+
+
+# TODO:
+#  - Make a basic testing script
+#  - Tag all sections that relate to an attribute
+
+
+
+
+class OsuEnv(gym.Env):
+    metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 60}
+
+    def __init__(self, render_mode=None, width=512, height=384, max_objects=10):
+        super().__init__()
+
+        self.width = width
+        self.height = height
+        self.max_objects = max_objects
+
+        # Tentative action space: [cursor_x, cursor_y, click_action]
+        self.action_space = spaces.Box(
+            low=np.array([0.0, 0.0, 0.0], dtype=np.float32),
+            high=np.array([width, height, 1.0], dtype=np.float32),
+            shape=(3,),
+            dtype=np.float32
+        )
+
+        # Tentative observation space: [upcoming objects ... cursor state ... time]
+        obs_dim = self.max_objects * 5 + 3
+        self.observation_space = spaces.Box(
+            low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
+        )
+
+        self.render_mode = render_mode
+        self.dt = 1.0 / 60.0
+        self.error_window = 0.15
+
+        self.cursor_pos = np.zeros(2, dtype=np.float32)
+        self.current_time = 0.0
+        self.hit_objects = []
+
+        # Pygame setup
+        self.window = None
+        self.clock = None
+        if self.render_mode == "human":
+            pygame.init()
+            pygame.font.init()
+            self.font = pygame.font.SysFont("Arial", 18)
+
+
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed)
+
+        self.current_time = 0.0
+        self.cursor_pos = np.array([self.width/2, self.height/2], dtype=np.float32)
+
+        # If a beatmap file path is provided in options, load it. Otherwise, use random procedural generation.
+        if options and "beatmap_path" in options:
+            self.hit_objects = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
+        else:
+            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=40, bpm=80)
+
+        if self.render_mode == "human":
+            self.render()
+
+        return self._get_obs(), {}
+
+
+    def step(self, action):
+        target_x, target_y, click_val = action
+
+        # [ATTRIBUTE] self.attributes.action.aim
+        self.cursor_pos[0] = np.clip(target_x, 0, self.width)
+        self.cursor_pos[1] = np.clip(target_y, 0, self.height)
+
+        # [ATTRIBUTE] self.attributes.action.click
+        is_clicking = click_val > 0.5
+
+        self.current_time += self.dt
+        reward = 0.0
+
+        for obj in self.hit_objects: # TODO consider more performance evaluation metrics (current: hit/miss)
+            if obj["state"] != 0:
+                continue
+
+            time_diff = self.current_time - obj["time"]
+
+            # Miss detection
+            if time_diff > self.error_window: # TODO(2) update to use osu! hit window mechanics, rather than a simple aim trainer timer
+                obj["state"] = 2
+                reward -= 1.0
+                continue
+
+            # Hit detection
+            if abs(time_diff) <= self.error_window and is_clicking:
+                dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
+                if dist <= obj["radius"]:
+                    obj["state"] = 1
+                    reward += 5.0
+                    break
+
+        terminated = all(obj["state"] != 0 for obj in self.hit_objects) # TODO tweak object state handling for efficiency
+        truncated = False
+
+        if self.render_mode == "human":
+            self.render()
+
+        return self._get_obs(), reward, terminated, truncated, {"time": self.current_time}
+
+
+    def _get_obs(self):
+        upcoming = []
+        for obj in self.hit_objects:
+            if obj["state"] == 0 and obj["time"] >= self.current_time:
+                upcoming.append(obj)
+                if len(upcoming) >= self.max_objects:
+                    break
+
+        # Pad with dummy data if fewer than max_objects remain
+        while len(upcoming) < self.max_objects:
+            upcoming.append({"x": 0.0, "y": 0.0, "time": 999.0, "radius": 0.0, "state": 0.0})
+
+        obs_list = []
+        for obj in upcoming:
+            time_delta = obj["time"] - self.current_time
+            obs_list.extend([obj["x"], obj["y"], time_delta, obj["radius"], float(obj["state"])])
+
+        # Append cursor position and current clock time
+        obs_list.extend([self.cursor_pos[0], self.cursor_pos[1], self.current_time])
+
+        return np.array(obs_list, dtype=np.float32)
+
+
+    def render(self):
+        if self.render_mode is None:
+            return None
+
+        color_bg                = (20, 20, 30) # gray; dark
+        color_cursor_fill       = (255, 255, 255) # white
+        color_cursor_outline    = (255, 0, 128) # pink; dark
+        color_hit_circle        = (255, 100, 100) # red; light
+        color_hit_circle_missed = (255, 200, 50) # orange; light
+        color_approach_circle   = (200, 200, 200) # gray; light
+        color_hit_300           = (50, 200, 50) # green; light
+        color_miss              = (100, 50, 50) # red; dark; desaturated
+
+        canvas = pygame.Surface((self.width, self.height))
+        canvas.fill(color_bg)
+
+        # Draw hit objects
+        to_render = []
+        num_upcoming = 0
+        for obj in self.hit_objects:
+            if self.current_time - 0.5 < obj["time"] < self.current_time + 1.0:
+                to_render.append(obj)
+                if obj["state"] == 0:
+                    num_upcoming += 1
+                if num_upcoming >= self.max_objects:
+                    break
+
+        for obj in to_render:
+            if obj["state"] == 0: # upcoming
+                time_to_hit = obj["time"] - self.current_time # TODO(2) update to use osu! hit window mechanics, rather than a simple aim trainer timer
+                if time_to_hit > 0:
+                    color = color_hit_circle
+                    approach_circle_radius = int(obj["radius"] + max(0, time_to_hit) * 60)
+                    pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]), int(obj["y"])), approach_circle_radius, 2)
+                else:
+                    color = color_hit_circle_missed
+                pygame.draw.circle(canvas, color, (int(obj["x"]), int(obj["y"])), int(obj["radius"]))
+            elif obj["state"] == 1: # hit
+                pygame.draw.circle(canvas, color_hit_300, (int(obj["x"]), int(obj["y"])), int(obj["radius"]), 3)
+            elif obj["state"] == 2: # missed
+                pygame.draw.circle(canvas, color_miss, (int(obj["x"]), int(obj["y"])), int(obj["radius"]), 2)
+
+        # Draw cursor
+        pygame.draw.circle(canvas, color_cursor_fill, (int(self.cursor_pos[0]), int(self.cursor_pos[1])), 8)
+        pygame.draw.circle(canvas, color_cursor_outline, (int(self.cursor_pos[0]), int(self.cursor_pos[1])), 8, 2)
+
+        # Render stats
+        if hasattr(self, "font"):
+            text_surface = self.font.render(f"Time: {self.current_time:.2f}s", True, (200, 200, 200))
+            canvas.blit(text_surface, (10, 10))
+
+        if self.render_mode == "human": # display with pygame
+            if self.window is None:
+                pygame.display.init()
+                self.window = pygame.display.set_mode((self.width, self.height))
+            if self.clock is None:
+                self.clock = pygame.time.Clock()
+
+            self.window.blit(canvas, (0, 0))
+            pygame.event.pump()
+            pygame.display.flip()
+            self.clock.tick(self.metadata["render_fps"])
+            return None
+
+        elif self.render_mode == "rgb_array": # return pixel array
+            return np.transpose(pygame.surfarray.array3d(canvas), (1, 0, 2))
+
+
+    def close(self):
+        if self.window is not None:
+            pygame.display.quit()
+            pygame.quit()
