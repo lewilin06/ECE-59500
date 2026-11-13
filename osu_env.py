@@ -151,7 +151,7 @@ class OsuEnv(gym.Env):
         color_hit_circle_missed = (255, 200, 50) # orange; light
         color_approach_circle   = (200, 200, 200) # gray; light
         color_hit_300           = (50, 200, 50) # green; light
-        color_miss              = (100, 50, 50) # red; dark; desaturated
+        color_miss              = (150, 50, 50) # red; dark
 
         canvas = pygame.Surface((self.width, self.height))
         canvas.fill(color_bg)
@@ -178,9 +178,9 @@ class OsuEnv(gym.Env):
                     color = color_hit_circle_missed
                 pygame.draw.circle(canvas, color, (int(obj["x"]), int(obj["y"])), int(obj["radius"]))
             elif obj["state"] == 1: # hit
-                pygame.draw.circle(canvas, color_hit_300, (int(obj["x"]), int(obj["y"])), int(obj["radius"]), 3)
+                pygame.draw.circle(canvas, color_hit_300, (int(obj["x"]), int(obj["y"])), 8, 4)
             elif obj["state"] == 2: # missed
-                pygame.draw.circle(canvas, color_miss, (int(obj["x"]), int(obj["y"])), int(obj["radius"]), 2)
+                pygame.draw.circle(canvas, color_miss, (int(obj["x"]), int(obj["y"])), 6)
 
         # Draw cursor
         pygame.draw.circle(canvas, color_cursor_fill, (int(self.cursor_pos[0]), int(self.cursor_pos[1])), 8)
