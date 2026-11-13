@@ -83,4 +83,5 @@ def get_tracking_heuristic_action(env): # TODO move to a separate file for organ
 
 
 if __name__ == "__main__":
-    run_test(map_path="example_osu_file.txt")
+    #run_test(map_path="example_osu_file.txt")
+    run_test()

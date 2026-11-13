@@ -166,6 +166,7 @@ class OsuEnv(gym.Env):
                     num_upcoming += 1
                 if num_upcoming >= self.max_objects:
                     break
+        to_render.reverse()
 
         for obj in to_render:
             if obj["state"] == 0: # upcoming
