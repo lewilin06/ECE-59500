@@ -21,11 +21,11 @@ def run_test(map_paths=()):
             od = np.random.uniform(2.0*diff+7.0, 1.5*diff+8.5)
             hp = np.random.uniform(2.0*diff+2.5, 2.5*diff+3.5)
             options["beatmap_generation_options"] = {
-                "notes" : 65,
+                "notes" : 33 + 8*int(8*diff),
                 "bpm" : np.random.uniform(120*diff+30, 180*diff+45),
                 "map_params" : {"hp":hp, "cs":cs, "od":od, "ar":ar},
                 "jump_scale" : np.random.uniform(0.3*diff+0.4, 0.5*diff+0.5),
-                "stream_scale" : np.random.uniform(0.5*diff+0.05, 1.2*diff**2+0.5*diff+0.2),
+                "stream_scale" : np.random.uniform(0.4*diff+0.05, 1.0*diff**2+0.5*diff+0.2),
             }
         obs, info = env.reset(options=options)
 
@@ -60,4 +60,4 @@ if __name__ == "__main__":
     map_paths = (
         "osu_beatmaps/example_osu_file.txt",
     )
-    run_test(map_paths=map_paths)
+    run_test(map_paths=())

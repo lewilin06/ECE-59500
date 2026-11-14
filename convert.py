@@ -56,7 +56,7 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
                 elif type == "ApproachRate":
                     ar = float(value)
 
-            if in_hit_objects_section:
+            if in_hit_objects_section: # TODO for sliders, just calculate position of slider ticks, and render it as a slider that goes directly between them I guess
                 parts = line.split(",")
                 if len(parts) < 4:
                     continue
