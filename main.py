@@ -1,18 +1,32 @@
 import time
 import numpy as np
-# Assuming your environment and loader are saved in a file named `osu_env.py`
+
 from osu_env import OsuEnv
+from policy import get_action_hardcoded
 
 
-def run_test(map_path=None):
+def run_test(map_paths=()):
     env = OsuEnv(render_mode="human", width=512, height=384, max_objects=10)
 
     num_episodes = 3
 
     for episode in range(num_episodes):
         options = {}
-        if map_path is not None:
-            options["beatmap_path"] = map_path
+        if map_paths != ():
+            options["beatmap_path"] = np.random.choice(map_paths)
+        else:
+            diff = (episode+1)/(num_episodes+1) if num_episodes>1 else 0.5
+            cs = np.random.uniform(2.0*diff+2.5, 1.2*diff+4.0)
+            ar = np.random.uniform(2.0*diff+7.5, 1.5*diff+8.5)
+            od = np.random.uniform(2.0*diff+7.0, 1.5*diff+8.5)
+            hp = np.random.uniform(2.0*diff+2.5, 2.5*diff+3.5)
+            options["beatmap_generation_options"] = {
+                "notes" : 65,
+                "bpm" : np.random.uniform(120*diff+30, 180*diff+45),
+                "map_params" : {"hp":hp, "cs":cs, "od":od, "ar":ar},
+                "jump_scale" : np.random.uniform(0.3*diff+0.4, 0.5*diff+0.5),
+                "stream_scale" : np.random.uniform(0.5*diff+0.05, 1.2*diff**2+0.5*diff+0.2),
+            }
         obs, info = env.reset(options=options)
 
         terminated = False
@@ -27,7 +41,7 @@ def run_test(map_path=None):
             # action = env.action_space.sample()
 
             # Baseline option 2: Simple tracking heuristic (pulls cursor toward the first upcoming object)
-            action = get_tracking_heuristic_action(env)
+            action = get_action_hardcoded(env)
 
             obs, reward, terminated, truncated, info = env.step(action)
             total_reward += reward
@@ -42,42 +56,8 @@ def run_test(map_path=None):
     print("Test completed successfully!")
 
 
-def get_tracking_heuristic_action(env): # TODO move to a separate file for organization :D
-    # Find the first active unhit object
-    target_obj = None
-    for obj in env.hit_objects:
-        if obj["state"] == 0:
-            target_obj = obj
-            break
-
-    if target_obj is None:
-        # Fallback to center if no objects left
-        return np.array([env.width / 2, env.height / 2, 0.0], dtype=np.float32)
-
-    current_cursor = env.cursor_pos
-    target_pos = np.array([target_obj["x"], target_obj["y"]], dtype=np.float32)
-
-    # Tracking based on osu! auto mod
-    direction = target_pos - current_cursor
-    dist = np.linalg.norm(direction)
-    time_diff = env.current_time - target_obj["time"]
-    easing = 2.0
-    speed = easing * dist/max(1/60, -time_diff)/60  # Max pixels per step
-
-    if dist > speed:
-        next_cursor = current_cursor + (direction / dist) * speed
-    else:
-        next_cursor = target_pos
-
-    # Trigger a click if within time error window and close to the object spatial radius
-    is_in_time_window = abs(time_diff) <= 0.1
-    is_in_spatial_radius = dist <= target_obj["radius"]
-
-    click_action = 1.0 if (is_in_time_window and is_in_spatial_radius) else 0.0
-
-    return np.array([next_cursor[0], next_cursor[1], click_action], dtype=np.float32)
-
-
 if __name__ == "__main__":
-    run_test(map_path="example_osu_file.txt")
-    #run_test()
+    map_paths = (
+        "osu_beatmaps/example_osu_file.txt",
+    )
+    run_test(map_paths=map_paths)

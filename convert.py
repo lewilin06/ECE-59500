@@ -17,7 +17,13 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
     formatted for the OsuEnv environment.
     """
     hit_objects = []
+    hp = None
+    cs = None
+    od = None
+    ar = None
+
     in_hit_objects_section = False
+    in_difficulty_section = False
 
     # Standard osu! editor playfield dimensions
     OSU_WIDTH = 512.0
@@ -34,7 +40,21 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
             # Check section headers
             if line.startswith("[") and line.endswith("]"):
                 in_hit_objects_section = (line == "[HitObjects]")
+                in_difficulty_section = (line == "[Difficulty]")
                 continue
+
+            if in_difficulty_section:
+                parts = line.split(":")
+                assert len(parts) == 2
+                type, value = parts
+                if type == "HPDrainRate":
+                    continue # not yet implemented...
+                elif type == "CircleSize":
+                    cs = float(value)
+                elif type == "OverallDifficulty":
+                    od = float(value)
+                elif type == "ApproachRate":
+                    ar = float(value)
 
             if in_hit_objects_section:
                 parts = line.split(",")
@@ -47,16 +67,15 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
                 time_ms = float(parts[2])
                 obj_type = int(parts[3])
 
-                # Scale coordinates if your environment dimensions differ from standard 512x384
+                # Scale coordinates if the environment dimensions differ from standard 512x384
                 scaled_x = (x / OSU_WIDTH) * target_width
                 scaled_y = (y / OSU_HEIGHT) * target_height
 
                 # Convert time from milliseconds to seconds
                 time_sec = time_ms / 1000.0
 
-                # Determine object radius (default standard circle radius is ~30-35 pixels)
-                # TODO parse [Difficulty] CircleSize (CS) to calculate true radius
-                radius = 30.0
+                # Determine object radius
+                radius = cs_to_radius(cs)
 
                 # We prioritize basic hit circles (bit 0) and slider heads (bit 1) as discrete click targets
                 is_circle = (obj_type & 1) != 0
@@ -73,10 +92,10 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
 
     # Ensure objects are strictly sorted chronologically by time
     hit_objects.sort(key=lambda obj: obj["time"])
-    return hit_objects
+    return hit_objects, {"hp":hp, "cs":cs, "od":od, "ar":ar}
 
 
-def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, cs=None, radius=None):
+def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, stream_scale=0.7, jump_scale=0.7, cs=None, radius=None):
     assert (cs is None) or (radius is None)
     if radius is None:
         if cs is None:
@@ -95,26 +114,26 @@ def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, cs=None, rad
     r = 0.0
     theta = np.random.uniform(0.0, 2.0*np.pi)
 
-    stream_direction = np.random.choice((-1, 1))
-    stream_angle = np.random.uniform(0.2*np.pi, 0.3*np.pi)
-    stream_velocity = np.random.uniform(scale * 0.06, scale * 0.10)
+    def sample_stream_parameters():
+        return np.random.choice((-1, 1)), np.random.uniform(stream_scale*0.3*np.pi, stream_scale*0.45*np.pi), np.random.uniform(stream_scale*scale*0.12, stream_scale*scale*0.16)
+    stream_direction, stream_angle, stream_velocity = sample_stream_parameters()
 
     hit_objects = []
     for i in range(notes):
 
         time_snap = (time-t_init)/frequency % 1.0
-        if (np.random.rand() < 0.3) and (time_snap == 0):
-            time_snap_mode = 6 - time_snap_mode # switch modes
-            stream_direction = np.random.choice((-1, 1))
-            stream_angle = np.random.uniform(0.2*np.pi, 0.3*np.pi)
-            stream_velocity = np.random.uniform(scale*0.06, scale*0.10)
+        if (np.random.rand() < 0.6) and (time_snap <= 0.001 or time_snap >= 0.999):
+            time_snap_mode_new = np.random.choice((2, 4))
+            if time_snap_mode_new != time_snap_mode:
+                time_snap_mode = time_snap_mode_new
+                stream_direction, stream_angle, stream_velocity = sample_stream_parameters()
 
         if time_snap_mode == 2: # 1/2 notes ; Jump mode
-            r = np.random.uniform(scale*0.2, scale*0.5)
+            r = np.random.uniform(jump_scale*scale*0.4, jump_scale*scale*0.6)
             theta = (theta + np.random.uniform(0.3*np.pi, 1.7*np.pi))  % (np.pi*2.0)
         elif time_snap_mode == 4: # 1/4 notes ; Stream mode
             r = stream_velocity
-            if np.random.rand() < 0.15:
+            if np.random.rand() < 0.18:
                 stream_direction = - stream_direction
             theta = (theta + stream_angle*stream_direction)  % (np.pi*2.0)
         else:

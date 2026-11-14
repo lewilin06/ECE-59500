@@ -1,0 +1,40 @@
+
+import numpy as np
+
+
+def get_action_hardcoded(env, options=None):
+    # TODO use options for absolute positioning, velocity-based, and force-based actions
+
+    # Find the first active unhit object
+    target_obj = None
+    for obj in env.hit_objects:
+        if obj["state"] == 0:
+            target_obj = obj
+            break
+
+    if target_obj is None:
+        # Fallback to center if no objects left
+        return np.array([env.width / 2, env.height / 2, 0.0], dtype=np.float32)
+
+    current_cursor = env.cursor_pos
+    target_pos = np.array([target_obj["x"], target_obj["y"]], dtype=np.float32)
+
+    # Tracking based on osu! auto mod
+    direction = target_pos - current_cursor
+    dist = np.linalg.norm(direction)
+    time_diff = env.current_time - target_obj["time"]
+    easing = 2.0
+    speed = easing * dist/max(1/60, -time_diff)/60  # Max pixels per step
+
+    if dist > speed:
+        next_cursor = current_cursor + (direction / dist) * speed
+    else:
+        next_cursor = target_pos
+
+    # Trigger a click if within time error window and close to the object spatial radius
+    is_in_time_window = abs(time_diff) <= 0.02
+    is_in_spatial_radius = dist <= target_obj["radius"]
+
+    click_action = 1.0 if (is_in_time_window and is_in_spatial_radius) else 0.0
+
+    return np.array([next_cursor[0], next_cursor[1], click_action], dtype=np.float32)

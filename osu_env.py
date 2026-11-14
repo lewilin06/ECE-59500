@@ -5,8 +5,7 @@ import numpy as np
 import pygame # for visualization
 
 from convert import load_osu_beatmap, generate_osu_beatmap
-
-
+from osu_utils import ar_to_seconds, od_to_hitwindows
 
 
 # TODO:
@@ -22,7 +21,6 @@ class OsuEnv(gym.Env):
     def __init__(self, render_mode=None, width=512, height=384, margin=64, max_objects=10):
         super().__init__()
 
-        self.current_accuracy = 100.0
         self.width = width
         self.height = height
         self.margin = margin
@@ -35,6 +33,8 @@ class OsuEnv(gym.Env):
             shape=(3,),
             dtype=np.float32
         )
+        self.click_to_register = False
+        self.click_held = False
 
         # Tentative observation space: [upcoming objects ... cursor state ... time]
         obs_dim = self.max_objects * 5 + 3
@@ -44,10 +44,14 @@ class OsuEnv(gym.Env):
 
         self.render_mode = render_mode
         self.dt = 1.0 / 60.0
-        self.error_window = 0.15
+
+        self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0} # default values; generally overwritten
+        self.approach_time = ar_to_seconds(self.map_params["ar"])
+        self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
 
         self.cursor_pos = np.zeros(2, dtype=np.float32)
         self.current_time = 0.0
+        self.current_accuracy = 100.0
         self.hit_objects = []
 
         # Pygame setup
@@ -67,7 +71,17 @@ class OsuEnv(gym.Env):
 
         # If a beatmap file path is provided in options, load it. Otherwise, use random procedural generation.
         if options and "beatmap_path" in options:
-            self.hit_objects = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
+            self.hit_objects, self.map_params = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
+        elif options and "beatmap_generation_options" in options:
+            gen_options = options["beatmap_generation_options"]
+            self.map_params = gen_options["map_params"]
+            self.approach_time = ar_to_seconds(self.map_params["ar"])
+            self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
+            self.hit_objects = generate_osu_beatmap(
+                width=self.width, height=self.height,
+                notes=gen_options["notes"], bpm=gen_options["bpm"], cs=self.map_params["cs"],
+                stream_scale=gen_options["stream_scale"], jump_scale=gen_options["jump_scale"]
+            )
         else:
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80)
 
@@ -85,7 +99,8 @@ class OsuEnv(gym.Env):
         self.cursor_pos[1] = np.clip(target_y, -self.margin, self.height+self.margin)
 
         # [ATTRIBUTE] self.attributes.action.click
-        is_clicking = click_val > 0.5
+        self.click_to_register = (click_val > 0.5) and not (self.click_held)
+        self.click_held = (click_val > 0.5)
 
         self.current_time += self.dt
         reward = 0.0
@@ -97,24 +112,43 @@ class OsuEnv(gym.Env):
         for obj in self.hit_objects: # TODO consider more performance evaluation metrics (current: hit/miss)
             if obj["state"] != 0:
                 count_total += 1
-                if obj["state"] == 1:
+                if obj["state"] == 2:
                     count_300 += 1
+                elif obj["state"] == 3:
+                    count_100 += 1
+                elif obj["state"] == 4:
+                    count_50 += 1
                 continue
 
             time_diff = self.current_time - obj["time"]
 
             # Miss detection
-            if time_diff > self.error_window: # TODO(2) update to use osu! hit window mechanics, rather than a simple aim trainer timer
-                obj["state"] = 2
+            if time_diff > self.error_window_50: # waited too long
+                obj["state"] = 1
                 reward -= 1.0
                 continue
-
-            # Hit detection
-            if abs(time_diff) <= self.error_window and is_clicking:
+            if abs(time_diff) > self.error_window_50 and self.click_to_register: # pseudo notelock
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
+                    self.click_to_register = False
                     obj["state"] = 1
-                    reward += 5.0
+                    reward -= 1.0
+                    continue
+
+            # Hit detection
+            if abs(time_diff) <= self.error_window_50 and self.click_to_register:
+                dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
+                if dist <= obj["radius"]:
+                    self.click_to_register = False
+                    if abs(time_diff) <= self.error_window_300:
+                        obj["state"] = 2
+                        reward += 3.0
+                    elif abs(time_diff) <= self.error_window_100:
+                        obj["state"] = 3
+                        reward += 1.0
+                    else:
+                        obj["state"] = 4
+                        reward += 0.5
                     break
 
         if count_total > 0:
@@ -134,7 +168,7 @@ class OsuEnv(gym.Env):
     def _get_obs(self):
         upcoming = []
         for obj in self.hit_objects:
-            if obj["state"] == 0 and obj["time"] >= self.current_time:
+            if obj["state"] == 0 and self._is_rendered(obj):
                 upcoming.append(obj)
                 if len(upcoming) >= self.max_objects:
                     break
@@ -154,6 +188,11 @@ class OsuEnv(gym.Env):
         return np.array(obs_list, dtype=np.float32)
 
 
+    def _is_rendered(self, obj):
+        # this function will be used to return other rendering statistics, like opacity and render type (hitobject vs. hit effect, etc.)
+        return - (0.3 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
+
+
     def render(self):
         if self.render_mode is None:
             return None
@@ -164,8 +203,11 @@ class OsuEnv(gym.Env):
         color_cursor_outline    = (255, 0, 128) # pink; dark
         color_hit_circle        = (255, 100, 100) # red; light
         color_hit_circle_missed = (255, 200, 50) # orange; light
+        color_hit_circle_border = (255, 255, 255) # white
         color_approach_circle   = (200, 200, 200) # gray; light
-        color_hit_300           = (50, 200, 50) # green; light
+        color_hit_300           = (50, 200, 50) # green
+        color_hit_100           = (50, 140, 210) # blue
+        color_hit_50            = (210, 130, 30) # orange
         color_miss              = (150, 50, 50) # red; dark
 
         canvas = pygame.Surface((self.width+2*self.margin, self.height+2*self.margin))
@@ -178,7 +220,7 @@ class OsuEnv(gym.Env):
         to_render = []
         num_upcoming = 0
         for obj in self.hit_objects:
-            if self.current_time - 0.5 < obj["time"] < self.current_time + 1.0:
+            if self._is_rendered(obj):
                 to_render.append(obj)
                 if obj["state"] == 0:
                     num_upcoming += 1
@@ -196,9 +238,11 @@ class OsuEnv(gym.Env):
                 else:
                     color = color_hit_circle_missed
                 pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]))
-            elif obj["state"] == 1: # hit
-                pygame.draw.circle(canvas, color_hit_300, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)
-            elif obj["state"] == 2: # missed
+                pygame.draw.circle(canvas, color_hit_circle_border, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]), 2)
+            elif obj["state"] in (2, 3, 4): # hit
+                color = color_hit_300 if obj["state"]==2 else (color_hit_100 if obj["state"]==3 else color_hit_50)
+                pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)
+            elif obj["state"] == 1: # missed
                 pygame.draw.circle(canvas, color_miss, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6)
 
         # Draw cursor
