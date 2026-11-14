@@ -19,17 +19,18 @@ from convert import load_osu_beatmap, generate_osu_beatmap
 class OsuEnv(gym.Env):
     metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 60}
 
-    def __init__(self, render_mode=None, width=512, height=384, max_objects=10):
+    def __init__(self, render_mode=None, width=512, height=384, margin=50, max_objects=10):
         super().__init__()
 
         self.width = width
         self.height = height
+        self.margin = margin
         self.max_objects = max_objects
 
         # Tentative action space: [cursor_x, cursor_y, click_action]
         self.action_space = spaces.Box(
-            low=np.array([0.0, 0.0, 0.0], dtype=np.float32),
-            high=np.array([width, height, 1.0], dtype=np.float32),
+            low=np.array([-margin, -margin, 0.0], dtype=np.float32),
+            high=np.array([width+margin, height+margin, 1.0], dtype=np.float32),
             shape=(3,),
             dtype=np.float32
         )
@@ -67,7 +68,7 @@ class OsuEnv(gym.Env):
         if options and "beatmap_path" in options:
             self.hit_objects = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
         else:
-            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=40, bpm=80)
+            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80)
 
         if self.render_mode == "human":
             self.render()
@@ -79,8 +80,8 @@ class OsuEnv(gym.Env):
         target_x, target_y, click_val = action
 
         # [ATTRIBUTE] self.attributes.action.aim
-        self.cursor_pos[0] = np.clip(target_x, 0, self.width)
-        self.cursor_pos[1] = np.clip(target_y, 0, self.height)
+        self.cursor_pos[0] = np.clip(target_x, -self.margin, self.width+self.margin)
+        self.cursor_pos[1] = np.clip(target_y, -self.margin, self.height+self.margin)
 
         # [ATTRIBUTE] self.attributes.action.click
         is_clicking = click_val > 0.5
@@ -145,6 +146,7 @@ class OsuEnv(gym.Env):
             return None
 
         color_bg                = (20, 20, 30) # gray; dark
+        color_playfield_border  = (200, 200, 200) # gray; light
         color_cursor_fill       = (255, 255, 255) # white
         color_cursor_outline    = (255, 0, 128) # pink; dark
         color_hit_circle        = (255, 100, 100) # red; light
@@ -153,8 +155,11 @@ class OsuEnv(gym.Env):
         color_hit_300           = (50, 200, 50) # green; light
         color_miss              = (150, 50, 50) # red; dark
 
-        canvas = pygame.Surface((self.width, self.height))
+        canvas = pygame.Surface((self.width+2*self.margin, self.height+2*self.margin))
         canvas.fill(color_bg)
+
+        # Draw playfield border
+        pygame.draw.polygon(canvas, color_playfield_border, ((self.margin, self.margin), (self.margin+self.width, self.margin), (self.margin+self.width, self.margin+self.height), (self.margin, self.margin+self.height)), 2)
 
         # Draw hit objects
         to_render = []
@@ -174,18 +179,18 @@ class OsuEnv(gym.Env):
                 if time_to_hit > 0:
                     color = color_hit_circle
                     approach_circle_radius = int(obj["radius"] + max(0, time_to_hit) * 60)
-                    pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]), int(obj["y"])), approach_circle_radius, 2)
+                    pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, 2)
                 else:
                     color = color_hit_circle_missed
-                pygame.draw.circle(canvas, color, (int(obj["x"]), int(obj["y"])), int(obj["radius"]))
+                pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]))
             elif obj["state"] == 1: # hit
-                pygame.draw.circle(canvas, color_hit_300, (int(obj["x"]), int(obj["y"])), 8, 4)
+                pygame.draw.circle(canvas, color_hit_300, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)
             elif obj["state"] == 2: # missed
-                pygame.draw.circle(canvas, color_miss, (int(obj["x"]), int(obj["y"])), 6)
+                pygame.draw.circle(canvas, color_miss, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6)
 
         # Draw cursor
-        pygame.draw.circle(canvas, color_cursor_fill, (int(self.cursor_pos[0]), int(self.cursor_pos[1])), 8)
-        pygame.draw.circle(canvas, color_cursor_outline, (int(self.cursor_pos[0]), int(self.cursor_pos[1])), 8, 2)
+        pygame.draw.circle(canvas, color_cursor_fill, (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin)), 8)
+        pygame.draw.circle(canvas, color_cursor_outline, (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin)), 8, 2)
 
         # Render stats
         if hasattr(self, "font"):
@@ -195,7 +200,7 @@ class OsuEnv(gym.Env):
         if self.render_mode == "human": # display with pygame
             if self.window is None:
                 pygame.display.init()
-                self.window = pygame.display.set_mode((self.width, self.height))
+                self.window = pygame.display.set_mode((self.width+2*self.margin, self.height+2*self.margin))
             if self.clock is None:
                 self.clock = pygame.time.Clock()
 

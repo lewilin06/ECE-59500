@@ -43,10 +43,6 @@ def run_test(map_path=None):
 
 
 def get_tracking_heuristic_action(env): # TODO move to a separate file for organization :D
-    """
-    A simple heuristic policy that steers the cursor toward the next
-    active hit object and clicks periodically when close.
-    """
     # Find the first active unhit object
     target_obj = None
     for obj in env.hit_objects:
@@ -58,22 +54,22 @@ def get_tracking_heuristic_action(env): # TODO move to a separate file for organ
         # Fallback to center if no objects left
         return np.array([env.width / 2, env.height / 2, 0.0], dtype=np.float32)
 
-    # Move towards target object position with some inertia/speed cap
     current_cursor = env.cursor_pos
     target_pos = np.array([target_obj["x"], target_obj["y"]], dtype=np.float32)
 
-    # Simple proportional guidance towards target
+    # Tracking based on osu! auto mod
     direction = target_pos - current_cursor
     dist = np.linalg.norm(direction)
+    time_diff = env.current_time - target_obj["time"]
+    easing = 2.0
+    speed = easing * dist/max(1/60, -time_diff)/60  # Max pixels per step
 
-    speed = 10.0  # Max pixels per step
     if dist > speed:
         next_cursor = current_cursor + (direction / dist) * speed
     else:
         next_cursor = target_pos
 
     # Trigger a click if within time error window and close to the object spatial radius
-    time_diff = env.current_time - target_obj["time"]
     is_in_time_window = abs(time_diff) <= 0.1
     is_in_spatial_radius = dist <= target_obj["radius"]
 
@@ -83,5 +79,5 @@ def get_tracking_heuristic_action(env): # TODO move to a separate file for organ
 
 
 if __name__ == "__main__":
-    #run_test(map_path="example_osu_file.txt")
-    run_test()
+    run_test(map_path="example_osu_file.txt")
+    #run_test()

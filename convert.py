@@ -90,7 +90,7 @@ def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, cs=None, rad
     time_snap_mode = np.random.choice((2, 4))
 
     pos = (np.random.uniform(width*0.25, width*0.75), np.random.uniform(height*0.25, height*0.75))
-    bounds = ((40, width-40), (40, height-40))
+    bounds = ((0, width), (0, height))
     scale = (width+height)/2.0
     r = 0.0
     theta = np.random.uniform(0.0, 2.0*np.pi)
@@ -110,8 +110,8 @@ def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, cs=None, rad
             stream_velocity = np.random.uniform(scale*0.06, scale*0.10)
 
         if time_snap_mode == 2: # 1/2 notes ; Jump mode
-            r = np.random.uniform(scale*0.25, scale*0.5)
-            theta = (theta + np.random.uniform(0.7*np.pi, 1.3*np.pi))  % (np.pi*2.0)
+            r = np.random.uniform(scale*0.2, scale*0.5)
+            theta = (theta + np.random.uniform(0.3*np.pi, 1.7*np.pi))  % (np.pi*2.0)
         elif time_snap_mode == 4: # 1/4 notes ; Stream mode
             r = stream_velocity
             if np.random.rand() < 0.15:
@@ -119,6 +119,10 @@ def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, cs=None, rad
             theta = (theta + stream_angle*stream_direction)  % (np.pi*2.0)
         else:
             Exception("Unknown or unimplemented time_snap_mode")
+
+        time_delta = frequency / time_snap_mode
+        if hit_objects != []:
+            time += time_delta
 
         x, y = shift_point_radial(pos, r, theta)
         if x < bounds[0][0] or x > bounds[0][1] or y < bounds[1][0] or y > bounds[1][1]:
@@ -136,7 +140,4 @@ def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, cs=None, rad
             "radius": radius,
             "state": 0
         })
-
-        time_delta = frequency / time_snap_mode
-        time += time_delta
     return hit_objects
