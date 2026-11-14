@@ -19,9 +19,10 @@ from convert import load_osu_beatmap, generate_osu_beatmap
 class OsuEnv(gym.Env):
     metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 60}
 
-    def __init__(self, render_mode=None, width=512, height=384, margin=50, max_objects=10):
+    def __init__(self, render_mode=None, width=512, height=384, margin=64, max_objects=10):
         super().__init__()
 
+        self.current_accuracy = 100.0
         self.width = width
         self.height = height
         self.margin = margin
@@ -88,9 +89,16 @@ class OsuEnv(gym.Env):
 
         self.current_time += self.dt
         reward = 0.0
+        count_300 = 0
+        count_100 = 0
+        count_50 = 0
+        count_total = 0
 
         for obj in self.hit_objects: # TODO consider more performance evaluation metrics (current: hit/miss)
             if obj["state"] != 0:
+                count_total += 1
+                if obj["state"] == 1:
+                    count_300 += 1
                 continue
 
             time_diff = self.current_time - obj["time"]
@@ -109,13 +117,18 @@ class OsuEnv(gym.Env):
                     reward += 5.0
                     break
 
+        if count_total > 0:
+            self.current_accuracy = 100.0 * (300*count_300 + 100*count_100 + 50*count_50) / (300*count_total)
+        else:
+            self.current_accuracy = 100.0
+
         terminated = all(obj["state"] != 0 for obj in self.hit_objects) # TODO tweak object state handling for efficiency
         truncated = False
 
         if self.render_mode == "human":
             self.render()
 
-        return self._get_obs(), reward, terminated, truncated, {"time": self.current_time}
+        return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
 
     def _get_obs(self):
@@ -196,6 +209,8 @@ class OsuEnv(gym.Env):
         if hasattr(self, "font"):
             text_surface = self.font.render(f"Time: {self.current_time:.2f}s", True, (200, 200, 200))
             canvas.blit(text_surface, (10, 10))
+            text_surface = self.font.render(f"Accuracy: {self.current_accuracy:.2f}%", True, (200, 200, 200))
+            canvas.blit(text_surface, (10, 10+self.font.get_linesize()))
 
         if self.render_mode == "human": # display with pygame
             if self.window is None:
