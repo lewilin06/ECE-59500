@@ -133,6 +133,8 @@ class OsuEnv(gym.Env):
 
             time_diff = self.current_time - obj["time"]
 
+            # TODO [Lincoln] Notelock
+
             # Miss detection
             # [ATTRIBUTE] self.attributes.reward
             if time_diff > self.error_window_50: # MISS: waited too long
@@ -251,7 +253,7 @@ class OsuEnv(gym.Env):
 
         for obj in to_render:
             if obj["state"] == 0: # upcoming
-                time_to_hit = obj["time"] - self.current_time # TODO(2) update to use osu! hit window mechanics, rather than a simple aim trainer timer
+                time_to_hit = obj["time"] - self.current_time
                 if time_to_hit > 0:
                     color = color_hit_circle
                     approach_circle_radius = int(obj["radius"] + max(0, time_to_hit) * 60)
