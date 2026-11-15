@@ -12,7 +12,7 @@ def run_test(map_paths=()):
 
     for episode in range(num_episodes):
         options = {}
-        if map_paths != ():
+        if map_paths and map_paths != ():
             options["beatmap_path"] = np.random.choice(map_paths)
         else:
             diff = (episode+1)/(num_episodes+1) if num_episodes>1 else 0.5
@@ -37,14 +37,12 @@ def run_test(map_paths=()):
         print(f"\n--- Starting Episode {episode + 1} ---")
 
         while not (terminated or truncated):
-            # Baseline option 1: Sample completely random actions
-            # action = env.action_space.sample()
-
-            # Baseline option 2: Simple tracking heuristic (pulls cursor toward the first upcoming object)
-            action = get_action_hardcoded(env)
+            # [ATTRIBUTE] self.attributes.action
+            #action = env.action_space.sample() # uniformly random actions
+            action = get_action_hardcoded(env) # deterministic, hardcoded actions
 
             obs, reward, terminated, truncated, info = env.step(action)
-            total_reward += reward
+            total_reward += reward # [ATTRIBUTE] self.attributes.reward (?)
             step_count += 1
 
         print(f"Episode {episode + 1} Finished | Steps: {step_count} | Total Reward: {total_reward:.2f}")

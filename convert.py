@@ -95,7 +95,7 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
     return hit_objects, {"hp":hp, "cs":cs, "od":od, "ar":ar}
 
 
-def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, stream_scale=0.7, jump_scale=0.7, cs=None, radius=None):
+def generate_osu_beatmap(width=512, height=384, notes=65, bpm=120, t_init=1.0, stream_scale=0.7, jump_scale=0.7, cs=None, radius=None):
     assert (cs is None) or (radius is None)
     if radius is None:
         if cs is None:
@@ -103,9 +103,8 @@ def generate_osu_beatmap(width, height, notes, bpm=120, t_init=1.0, stream_scale
         radius = cs_to_radius(cs)
     frequency = 60/bpm
 
-
     time = t_init
-    time_delta = t_init
+    time_delta = 0.0
     time_snap_mode = np.random.choice((2, 4))
 
     pos = (np.random.uniform(width*0.25, width*0.75), np.random.uniform(height*0.25, height*0.75))

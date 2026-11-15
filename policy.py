@@ -2,6 +2,11 @@
 import numpy as np
 
 
+# for defining (possibly parameterized and possibly stochastic) policies that map OBSERVATION -> (distribution of) ACTION(s)
+# [ATTRIBUTE] self.attributes.policy
+# [ATTRIBUTE] self.attributes.action (?)
+
+
 def get_action_hardcoded(env, options=None):
     # TODO use options for absolute positioning, velocity-based, and force-based actions
 

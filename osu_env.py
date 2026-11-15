@@ -27,6 +27,7 @@ class OsuEnv(gym.Env):
         self.max_objects = max_objects
 
         # Tentative action space: [cursor_x, cursor_y, click_action]
+        # [ATTRIBUTE] self.attributes.action
         self.action_space = spaces.Box(
             low=np.array([-margin, -margin, 0.0], dtype=np.float32),
             high=np.array([width+margin, height+margin, 1.0], dtype=np.float32),
@@ -37,6 +38,7 @@ class OsuEnv(gym.Env):
         self.click_held = False
 
         # Tentative observation space: [upcoming objects ... cursor state ... time]
+        # [ATTRIBUTE] self.attributes.observation
         obs_dim = self.max_objects * 5 + 3
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
@@ -49,7 +51,7 @@ class OsuEnv(gym.Env):
         self.approach_time = ar_to_seconds(self.map_params["ar"])
         self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
 
-        self.cursor_pos = np.zeros(2, dtype=np.float32)
+        self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
         self.current_time = 0.0
         self.current_accuracy = 100.0
         self.hit_objects = []
@@ -83,7 +85,7 @@ class OsuEnv(gym.Env):
                 stream_scale=gen_options["stream_scale"], jump_scale=gen_options["jump_scale"]
             )
         else:
-            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80)
+            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80) # default map generation
 
         if self.render_mode == "human":
             self.render()
@@ -91,27 +93,36 @@ class OsuEnv(gym.Env):
         return self._get_obs(), {}
 
 
+    # [ATTRIBUTE] self.attributes.action
+    # [ATTRIBUTE] self.attributes.observation
+    # [ATTRIBUTE] self.attributes.reward
     def step(self, action):
+        # [ATTRIBUTE] self.attributes.action
         target_x, target_y, click_val = action
 
         # [ATTRIBUTE] self.attributes.action.aim
         self.cursor_pos[0] = np.clip(target_x, -self.margin, self.width+self.margin)
         self.cursor_pos[1] = np.clip(target_y, -self.margin, self.height+self.margin)
 
-        # [ATTRIBUTE] self.attributes.action.click
+        # [ATTRIBUTE] self.attributes.action.click  (NOTE: I think this should probably stay *roughly* as is. The main difference would be making an action space variable that feeds indirectly into click_val via step(), rather than click_val being from the action space directly)
         self.click_to_register = (click_val > 0.5) and not (self.click_held)
         self.click_held = (click_val > 0.5)
 
         self.current_time += self.dt
-        reward = 0.0
-        count_300 = 0
-        count_100 = 0
-        count_50 = 0
-        count_total = 0
 
-        for obj in self.hit_objects: # TODO consider more performance evaluation metrics (current: hit/miss)
+        # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
+        reward = 0.0
+        count_missed = 0 # state == 1
+        count_300 = 0 # state == 2
+        count_100 = 0 # state == 3
+        count_50 = 0 # state == 4
+        count_total = 0 # state in {1, 2, 3, 4}  (that is: missed, 300, 100, or 50)
+
+        for obj in self.hit_objects:
             if obj["state"] != 0:
                 count_total += 1
+                if obj["state"] == 1:
+                    count_missed += 1
                 if obj["state"] == 2:
                     count_300 += 1
                 elif obj["state"] == 3:
@@ -123,11 +134,12 @@ class OsuEnv(gym.Env):
             time_diff = self.current_time - obj["time"]
 
             # Miss detection
-            if time_diff > self.error_window_50: # waited too long
+            # [ATTRIBUTE] self.attributes.reward
+            if time_diff > self.error_window_50: # MISS: waited too long
                 obj["state"] = 1
                 reward -= 1.0
                 continue
-            if abs(time_diff) > self.error_window_50 and self.click_to_register: # pseudo notelock
+            if abs(time_diff) > self.error_window_50 and self.click_to_register: # MISS: clicked too early (pseudo notelock)
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
                     self.click_to_register = False
@@ -136,6 +148,7 @@ class OsuEnv(gym.Env):
                     continue
 
             # Hit detection
+            # [ATTRIBUTE] self.attributes.reward
             if abs(time_diff) <= self.error_window_50 and self.click_to_register:
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
@@ -151,45 +164,53 @@ class OsuEnv(gym.Env):
                         reward += 0.5
                     break
 
+        # Compute current accuracy
         if count_total > 0:
             self.current_accuracy = 100.0 * (300*count_300 + 100*count_100 + 50*count_50) / (300*count_total)
         else:
             self.current_accuracy = 100.0
 
-        terminated = all(obj["state"] != 0 for obj in self.hit_objects) # TODO tweak object state handling for efficiency
+        terminated = all(obj["state"] != 0 for obj in self.hit_objects) # TODO [Lincoln] tweak object state handling for efficiency
         truncated = False
 
         if self.render_mode == "human":
-            self.render()
+            self.render() # Render in real time
 
         return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
 
+    # [ATTRIBUTE] self.attributes.observation
     def _get_obs(self):
         upcoming = []
         for obj in self.hit_objects:
             if obj["state"] == 0 and self._is_rendered(obj):
+                # [ATTRIBUTE] NOTE: Possibly by altering the return values of _is_rendered(), this may include additional information about the objects, such as how much of the object is obstructed by earlier objects with state 0
                 upcoming.append(obj)
                 if len(upcoming) >= self.max_objects:
                     break
 
         # Pad with dummy data if fewer than max_objects remain
+        # [ATTRIBUTE] NOTE: There may be other methods of padding, possibly involving clearly distinct padding values (e.g. state = -1)
         while len(upcoming) < self.max_objects:
-            upcoming.append({"x": 0.0, "y": 0.0, "time": 999.0, "radius": 0.0, "state": 0.0})
+            upcoming.append({"x": 0.0, "y": 0.0, "time": 999.0, "radius": 0.0, "state": 0})
 
         obs_list = []
+        # [ATTRIBUTE] NOTE: Can apply Gaussian noise to obj x and y here. May be applicable to time_delta as well, though I suspect there may be some complications with self-consistency across nearby timesteps.
         for obj in upcoming:
             time_delta = obj["time"] - self.current_time
             obs_list.extend([obj["x"], obj["y"], time_delta, obj["radius"], float(obj["state"])])
 
         # Append cursor position and current clock time
+        # [ATTRIBUTE] NOTE: Can apply Gaussian noise to cursor_pos here
         obs_list.extend([self.cursor_pos[0], self.cursor_pos[1], self.current_time])
 
-        return np.array(obs_list, dtype=np.float32)
+        observation = np.array(obs_list, dtype=np.float32)
+        return observation
 
 
+    # [ATTRIBUTE] self.attributes.observation (?)
     def _is_rendered(self, obj):
-        # this function will be used to return other rendering statistics, like opacity and render type (hitobject vs. hit effect, etc.)
+        # [ATTRIBUTE] NOTE: this function may be adjusted to return other rendering/visibility statistics, like opacity and render type (hitobject vs. hit effect, etc.)
         return - (0.3 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
 
 
