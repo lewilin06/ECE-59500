@@ -9,8 +9,9 @@ from osu_utils import ar_to_seconds, od_to_hitwindows
 
 
 # TODO:
-#  - Make a basic testing script
-#  - Tag all sections that relate to an attribute
+#  - [Lincoln] Notelock (see below)
+#  - [Lincoln] 2 inputs keys (see below)
+#  - [Anyone] Setup framework for hotswappable attributes
 
 
 
@@ -27,7 +28,8 @@ class OsuEnv(gym.Env):
         self.max_objects = max_objects
 
         # Tentative action space: [cursor_x, cursor_y, click_action]
-        # [ATTRIBUTE] self.attributes.action
+        # [ATTRIBUTE] self.attributes.action  NOTE: click_action may be adjusted via a humanization attribute from [0, 1] to [0, \infty) and be force-based, similar to humanized aim. The registered input would still be active exactly when the key is pressed in [0, 0.5]. I've not explained this well so ask me if you've got questions :D
+        # TODO [Lincoln] click_action should be separated into click_action_L and click_action_R  (two input keys, corresponding to Mouse-LEFT and Mouse-RIGHT)
         self.action_space = spaces.Box(
             low=np.array([-margin, -margin, 0.0], dtype=np.float32),
             high=np.array([width+margin, height+margin, 1.0], dtype=np.float32),
@@ -133,7 +135,7 @@ class OsuEnv(gym.Env):
 
             time_diff = self.current_time - obj["time"]
 
-            # TODO [Lincoln] Notelock
+            # TODO [Lincoln] Notelock (check osu!Lazer github)
 
             # Miss detection
             # [ATTRIBUTE] self.attributes.reward
