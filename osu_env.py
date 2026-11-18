@@ -265,12 +265,13 @@ class OsuEnv(gym.Env):
         if hasattr(self, "font"):
             font_size = self.font.get_linesize()
 
-        color_bg                = (20, 20, 30) # gray; dark
+        color_bg                = (20, 20, 30) # blue; dark; desaturated
         color_playfield_border  = (200, 200, 200) # gray; light
         color_info_display      = (200, 200, 200) # gray; light
         color_cursor_fill       = (255, 255, 255) # white
         color_cursor_outline    = (255, 0, 128) # pink; dark
         color_key_display       = (255, 255, 255) # white
+        color_key_display_bg    = (70, 70, 100) # blue; desaturated
         color_hit_circle        = (255, 100, 100) # red; light
         color_hit_circle_missed = (255, 200, 50) # orange; light
         color_hit_circle_border = (255, 255, 255) # white
@@ -324,19 +325,25 @@ class OsuEnv(gym.Env):
         d = s + 20  # distance
         if self.click_held['L']:
             pygame.draw.polygon(
+                canvas, color_key_display_bg,
+                ((c - s/2 - d/2, self.margin/2 - s/2), (c + s/2 - d/2, self.margin/2 - s/2),
+                (c + s/2 - d/2, self.margin/2 + s/2), (c - s/2 - d/2, self.margin/2 + s/2)))
+            pygame.draw.polygon(
                 canvas, color_key_display,
                 ((c - s/2 - d/2, self.margin/2 - s/2), (c + s/2 - d/2, self.margin/2 - s/2),
-                (c + s/2 - d/2, self.margin/2 + s/2), (c - s/2 - d/2, self.margin/2 + s/2)),
-                2)
+                (c + s/2 - d/2, self.margin/2 + s/2), (c - s/2 - d/2, self.margin/2 + s/2)), 2)
             if hasattr(self, "font"):
                 text_surface = self.font.render(f"L", True, color_key_display)
                 canvas.blit(text_surface, (c - d/2 - 0.17*font_size, self.margin/2 - 0.45*font_size))
         if self.click_held['R']:
             pygame.draw.polygon(
+                canvas, color_key_display_bg,
+                ((c - s/2 + d/2, self.margin/2 - s/2), (c + s/2 + d/2, self.margin/2 - s/2),
+                (c + s/2 + d/2, self.margin/2 + s/2), (c - s/2 + d/2, self.margin/2 + s/2)))
+            pygame.draw.polygon(
                 canvas, color_key_display,
                 ((c - s/2 + d/2, self.margin/2 - s/2), (c + s/2 + d/2, self.margin/2 - s/2),
-                (c + s/2 + d/2, self.margin/2 + s/2), (c - s/2 + d/2, self.margin/2 + s/2)),
-                2)
+                (c + s/2 + d/2, self.margin/2 + s/2), (c - s/2 + d/2, self.margin/2 + s/2)), 2)
             if hasattr(self, "font"):
                 text_surface = self.font.render(f"R", True, color_key_display)
                 canvas.blit(text_surface, (c + d/2 - 0.19*font_size, self.margin/2 - 0.45*font_size))
