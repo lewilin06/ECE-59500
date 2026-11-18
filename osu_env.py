@@ -6,6 +6,8 @@ import pygame # for visualization
 
 from convert import load_osu_beatmap, generate_osu_beatmap
 from osu_utils import ar_to_seconds, od_to_hitwindows
+from math_utils import clamp
+from render_utils import draw_circle_alpha
 
 
 # TODO:
@@ -299,14 +301,13 @@ class OsuEnv(gym.Env):
         for obj in to_render:
             if obj["state"] == 0: # upcoming
                 time_to_hit = obj["time"] - self.current_time
+                hit_circle_opacity = clamp((self.approach_time - time_to_hit)/(2/3 * self.approach_time), 0.0, 1.0)
+                approach_circle_opacity = clamp((self.approach_time - time_to_hit)/self.approach_time, 0.0, 1.0)
                 if time_to_hit > 0:
-                    color = color_hit_circle
                     approach_circle_radius = int(obj["radius"] * (1 + 3*max(0, time_to_hit)/self.approach_time))
-                    pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, int(approach_circle_radius/30)+1)
-                else:
-                    color = color_hit_circle_missed
-                pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]))
-                pygame.draw.circle(canvas, color_hit_circle_border, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]), 2)
+                    draw_circle_alpha(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)
+                draw_circle_alpha(canvas, color_hit_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"])-int(0.08*obj["radius"]+1), alpha=0.75*hit_circle_opacity)
+                draw_circle_alpha(canvas, color_hit_circle_border, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]), int(0.08*obj["radius"]+1), alpha=hit_circle_opacity)
             elif obj["state"] in (2, 3, 4): # hit
                 color = color_hit_300 if obj["state"]==2 else (color_hit_100 if obj["state"]==3 else color_hit_50)
                 pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)

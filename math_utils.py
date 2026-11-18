@@ -22,3 +22,7 @@ def shift_point_radial(pos, r, theta, is_degrees=False, bounds=None):
             y = bounds[1][1]
 
     return x, y
+
+
+def clamp(x, low, high):
+    return max(min(x, high), low)
