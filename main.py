@@ -1,19 +1,27 @@
 import time
 import numpy as np
 
+import replay
 from osu_env import OsuEnv
-from policy import get_action_hardcoded
+from policy import get_action_hardcoded, get_action_from_replay
+from replay import get_replay
 
 
-def run_test(map_paths=()):
+def run_test(map_paths={}):
     env = OsuEnv(render_mode="human", width=512, height=384, max_objects=10)
 
     num_episodes = 3
 
     for episode in range(num_episodes):
         options = {}
-        if map_paths and map_paths != ():
-            options["beatmap_path"] = np.random.choice(map_paths)
+        replay = None
+        if map_paths and map_paths != {}:
+            beatmap_path = np.random.choice(list(map_paths.keys()))
+            if map_paths[beatmap_path]:
+                replay_paths = map_paths[beatmap_path]
+                replay = get_replay(np.random.choice(replay_paths))
+            options["beatmap_path"] = beatmap_path
+            options["replay"] = replay
         else:
             diff = (episode+1)/(num_episodes+1) if num_episodes>1 else 0.5
             cs = np.random.uniform(2.0*diff+2.5, 1.2*diff+4.0)
@@ -38,8 +46,10 @@ def run_test(map_paths=()):
 
         while not (terminated or truncated):
             # [ATTRIBUTE] self.attributes.action
-            #action = env.action_space.sample() # uniformly random actions
-            action = get_action_hardcoded(env) # deterministic, hardcoded actions
+            if replay:  # actions determined by the given replay
+                action = get_action_from_replay(env, replay_event=replay[step_count])
+            else:  # deterministic, hardcoded actions
+                action = get_action_hardcoded(env)
 
             obs, reward, terminated, truncated, info = env.step(action)
             total_reward += reward # [ATTRIBUTE] self.attributes.reward (?)
@@ -55,7 +65,10 @@ def run_test(map_paths=()):
 
 
 if __name__ == "__main__":
-    map_paths = (
-        "osu_beatmaps/example_osu_file.txt",
-    )
-    run_test(map_paths=())
+    map_paths = {
+        #"osu_beatmaps/example_osu_file.txt":None,
+        "osu_beatmaps/tech/2513884-5544123/beatmap.txt":(
+                "osu_beatmaps/tech/2513884-5544123/7288639966.osr",
+            ),
+    }
+    run_test(map_paths=map_paths)

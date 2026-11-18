@@ -1,6 +1,8 @@
 
 import numpy as np
 
+from replay import get_replay
+
 
 # for defining (possibly parameterized and possibly stochastic) policies that map OBSERVATION -> (distribution of) ACTION(s)
 # [ATTRIBUTE] self.attributes.policy
@@ -40,6 +42,22 @@ def get_action_hardcoded(env, options=None):
     is_in_time_window = abs(time_diff) <= 0.02
     is_in_spatial_radius = dist <= target_obj["radius"]
 
-    click_action = 1.0 if (is_in_time_window and is_in_spatial_radius) else 0.0
+    # Only uses left-click
+    click_action = {
+        'L' : 1.0 if (is_in_time_window and is_in_spatial_radius) else 0.0,
+        'R' : 0.0,
+    }
 
-    return np.array([next_cursor[0], next_cursor[1], click_action], dtype=np.float32)
+    return np.array([next_cursor[0], next_cursor[1], click_action['L'], click_action['R']], dtype=np.float32)
+
+
+def get_action_from_replay(env, replay_event, options=None):
+    next_cursor = np.array((replay_event['x'], replay_event['y']))
+
+    keys = replay_event['keys']
+    click_action = {
+        'L' : 1.0 if keys['L'] else 0.0,
+        'R' : 1.0 if keys['R'] else 0.0,
+    }
+
+    return np.array([next_cursor[0], next_cursor[1], click_action['L'], click_action['R']], dtype=np.float32)

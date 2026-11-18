@@ -10,16 +10,18 @@ from osu_utils import ar_to_seconds, od_to_hitwindows
 
 # TODO:
 #  - [Lincoln] Notelock (see below)
+#  - [Lincoln] Object stacking
 #  - [Lincoln] 2 inputs keys (see below)
 #  - [Anyone] Setup framework for hotswappable attributes
+#  - [Lincoln] Sliders (slider path; tick positions along path; hit mechanics of slider ticks)
 
 
 
 
 class OsuEnv(gym.Env):
-    metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 60}
+    metadata = {"render_modes": ["human", "rgb_array"]}
 
-    def __init__(self, render_mode=None, width=512, height=384, margin=64, max_objects=10):
+    def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10):
         super().__init__()
 
         self.width = width
@@ -27,17 +29,17 @@ class OsuEnv(gym.Env):
         self.margin = margin
         self.max_objects = max_objects
 
-        # Tentative action space: [cursor_x, cursor_y, click_action]
-        # [ATTRIBUTE] self.attributes.action  NOTE: click_action may be adjusted via a humanization attribute from [0, 1] to [0, \infty) and be force-based, similar to humanized aim. The registered input would still be active exactly when the key is pressed in [0, 0.5]. I've not explained this well so ask me if you've got questions :D
-        # TODO [Lincoln] click_action should be separated into click_action_L and click_action_R  (two input keys, corresponding to Mouse-LEFT and Mouse-RIGHT)
+        # Tentative action space: [cursor_x, cursor_y, click_action_L, click_action_R]
+        # [ATTRIBUTE] self.attributes.action  NOTE: click_action(s) may be adjusted via a humanization attribute from [0, 1] to (-\infty, 1] and be force-based, similar to humanized aim. The registered input would still be active exactly when the key is pressed in [0, 0.5]. I've not explained this well so ask me if you've got questions :D
         self.action_space = spaces.Box(
-            low=np.array([-margin, -margin, 0.0], dtype=np.float32),
-            high=np.array([width+margin, height+margin, 1.0], dtype=np.float32),
-            shape=(3,),
+            low=np.array([-margin, -margin, 0.0, 0.0], dtype=np.float32),
+            high=np.array([width+margin, height+margin, 1.0, 1.0], dtype=np.float32),
+            shape=(4,),
             dtype=np.float32
         )
-        self.click_to_register = False
-        self.click_held = False
+        self.click_val = {'L':0.0, 'R':0.0}
+        self.click_to_register = {'L':False, 'R':False}
+        self.click_held = {'L':False, 'R':False}
 
         # Tentative observation space: [upcoming objects ... cursor state ... time]
         # [ATTRIBUTE] self.attributes.observation
@@ -47,16 +49,25 @@ class OsuEnv(gym.Env):
         )
 
         self.render_mode = render_mode
-        self.dt = 1.0 / 60.0
+        self.dt = 1/60.0  # default: 60fps
 
         self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0} # default values; generally overwritten
         self.approach_time = ar_to_seconds(self.map_params["ar"])
         self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
+        # TODO [Lincoln] Line 19 in https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs
 
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
         self.current_time = 0.0
+        self.current_timestep = 0
         self.current_accuracy = 100.0
         self.hit_objects = []
+        self.replay = None
+
+        self.count_missed = 0
+        self.count_300 = 0
+        self.count_100 = 0
+        self.count_50 = 0
+        self.count_total = 0
 
         # Pygame setup
         self.window = None
@@ -71,11 +82,21 @@ class OsuEnv(gym.Env):
         super().reset(seed=seed)
 
         self.current_time = 0.0
+        self.current_timestep = 0
         self.cursor_pos = np.array([self.width/2, self.height/2], dtype=np.float32)
+        self.click_val['L'], self.click_val['R'] = (0.0, 0.0)
+
+        self.count_missed = 0
+        self.count_300 = 0
+        self.count_100 = 0
+        self.count_50 = 0
+        self.count_total = 0
 
         # If a beatmap file path is provided in options, load it. Otherwise, use random procedural generation.
         if options and "beatmap_path" in options:
             self.hit_objects, self.map_params = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
+            self.approach_time = ar_to_seconds(self.map_params["ar"])
+            self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
         elif options and "beatmap_generation_options" in options:
             gen_options = options["beatmap_generation_options"]
             self.map_params = gen_options["map_params"]
@@ -89,6 +110,9 @@ class OsuEnv(gym.Env):
         else:
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80) # default map generation
 
+        if options and "replay" in options:
+            self.replay = options["replay"]
+
         if self.render_mode == "human":
             self.render()
 
@@ -100,37 +124,42 @@ class OsuEnv(gym.Env):
     # [ATTRIBUTE] self.attributes.reward
     def step(self, action):
         # [ATTRIBUTE] self.attributes.action
-        target_x, target_y, click_val = action
+        target_x, target_y, self.click_val['L'], self.click_val['R'] = action
 
         # [ATTRIBUTE] self.attributes.action.aim
         self.cursor_pos[0] = np.clip(target_x, -self.margin, self.width+self.margin)
         self.cursor_pos[1] = np.clip(target_y, -self.margin, self.height+self.margin)
 
         # [ATTRIBUTE] self.attributes.action.click  (NOTE: I think this should probably stay *roughly* as is. The main difference would be making an action space variable that feeds indirectly into click_val via step(), rather than click_val being from the action space directly)
-        self.click_to_register = (click_val > 0.5) and not (self.click_held)
-        self.click_held = (click_val > 0.5)
+        self.click_to_register['L'] = (self.click_val['L'] > 0.5) and not (self.click_held['L'])
+        self.click_to_register['R'] = (self.click_val['R'] > 0.5) and not (self.click_held['R'])
+        self.click_held['L'] = (self.click_val['L'] > 0.5)
+        self.click_held['R'] = (self.click_val['R'] > 0.5)
+        click_to_register = np.array(list(self.click_to_register.values()), dtype=bool).any()
 
+        if self.replay:
+            self.dt = self.replay[self.current_timestep]['time_delta']
         self.current_time += self.dt
 
         # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
         reward = 0.0
-        count_missed = 0 # state == 1
-        count_300 = 0 # state == 2
-        count_100 = 0 # state == 3
-        count_50 = 0 # state == 4
-        count_total = 0 # state in {1, 2, 3, 4}  (that is: missed, 300, 100, or 50)
+        self.count_missed = 0 # state == 1
+        self.count_300 = 0 # state == 2
+        self.count_100 = 0 # state == 3
+        self.count_50 = 0 # state == 4
+        self.count_total = 0 # state in {1, 2, 3, 4}  (that is: missed, 300, 100, or 50)
 
         for obj in self.hit_objects:
             if obj["state"] != 0:
-                count_total += 1
+                self.count_total += 1
                 if obj["state"] == 1:
-                    count_missed += 1
+                    self.count_missed += 1
                 if obj["state"] == 2:
-                    count_300 += 1
+                    self.count_300 += 1
                 elif obj["state"] == 3:
-                    count_100 += 1
+                    self.count_100 += 1
                 elif obj["state"] == 4:
-                    count_50 += 1
+                    self.count_50 += 1
                 continue
 
             time_diff = self.current_time - obj["time"]
@@ -143,20 +172,20 @@ class OsuEnv(gym.Env):
                 obj["state"] = 1
                 reward -= 1.0
                 continue
-            if abs(time_diff) > self.error_window_50 and self.click_to_register: # MISS: clicked too early (pseudo notelock)
+            if abs(time_diff) > self.error_window_50 and click_to_register: # MISS: clicked too early (pseudo notelock)
+                click_to_register = False
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
-                    self.click_to_register = False
                     obj["state"] = 1
                     reward -= 1.0
                     continue
 
             # Hit detection
             # [ATTRIBUTE] self.attributes.reward
-            if abs(time_diff) <= self.error_window_50 and self.click_to_register:
+            if abs(time_diff) <= self.error_window_50 and click_to_register:
+                click_to_register = False
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
-                    self.click_to_register = False
                     if abs(time_diff) <= self.error_window_300:
                         obj["state"] = 2
                         reward += 3.0
@@ -168,9 +197,15 @@ class OsuEnv(gym.Env):
                         reward += 0.5
                     break
 
+        # Count one click as registered
+        for k in list(self.click_to_register.keys()):
+            if self.click_to_register[k]:
+                self.click_to_register[k] = False
+                break
+
         # Compute current accuracy
-        if count_total > 0:
-            self.current_accuracy = 100.0 * (300*count_300 + 100*count_100 + 50*count_50) / (300*count_total)
+        if self.count_total > 0:
+            self.current_accuracy = 100.0 * (300*self.count_300 + 100*self.count_100 + 50*self.count_50) / (300*self.count_total)
         else:
             self.current_accuracy = 100.0
 
@@ -179,6 +214,8 @@ class OsuEnv(gym.Env):
 
         if self.render_mode == "human":
             self.render() # Render in real time
+
+        self.current_timestep += 1
 
         return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
@@ -215,17 +252,23 @@ class OsuEnv(gym.Env):
     # [ATTRIBUTE] self.attributes.observation (?)
     def _is_rendered(self, obj):
         # [ATTRIBUTE] NOTE: this function may be adjusted to return other rendering/visibility statistics, like opacity and render type (hitobject vs. hit effect, etc.)
-        return - (0.3 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
+        return - (0.15 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
 
 
     def render(self):
         if self.render_mode is None:
             return None
 
+        font_size = 0
+        if hasattr(self, "font"):
+            font_size = self.font.get_linesize()
+
         color_bg                = (20, 20, 30) # gray; dark
         color_playfield_border  = (200, 200, 200) # gray; light
+        color_info_display      = (200, 200, 200) # gray; light
         color_cursor_fill       = (255, 255, 255) # white
         color_cursor_outline    = (255, 0, 128) # pink; dark
+        color_key_display       = (255, 255, 255) # white
         color_hit_circle        = (255, 100, 100) # red; light
         color_hit_circle_missed = (255, 200, 50) # orange; light
         color_hit_circle_border = (255, 255, 255) # white
@@ -258,7 +301,7 @@ class OsuEnv(gym.Env):
                 time_to_hit = obj["time"] - self.current_time
                 if time_to_hit > 0:
                     color = color_hit_circle
-                    approach_circle_radius = int(obj["radius"] + max(0, time_to_hit) * 60)
+                    approach_circle_radius = int(obj["radius"] + max(0, time_to_hit) * 80)
                     pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, 2)
                 else:
                     color = color_hit_circle_missed
@@ -274,12 +317,42 @@ class OsuEnv(gym.Env):
         pygame.draw.circle(canvas, color_cursor_fill, (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin)), 8)
         pygame.draw.circle(canvas, color_cursor_outline, (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin)), 8, 2)
 
+        # Draw keypress display
+        c = (self.width + 2*self.margin) / 2  # centering
+        s = 30  # size
+        d = s + 20  # distance
+        if self.click_held['L']:
+            pygame.draw.polygon(
+                canvas, color_key_display,
+                ((c - s/2 - d/2, self.margin/2 - s/2), (c + s/2 - d/2, self.margin/2 - s/2),
+                (c + s/2 - d/2, self.margin/2 + s/2), (c - s/2 - d/2, self.margin/2 + s/2)),
+                2)
+            if hasattr(self, "font"):
+                text_surface = self.font.render(f"L", True, color_key_display)
+                canvas.blit(text_surface, (c - d/2 - 0.17*font_size, self.margin/2 - 0.45*font_size))
+        if self.click_held['R']:
+            pygame.draw.polygon(
+                canvas, color_key_display,
+                ((c - s/2 + d/2, self.margin/2 - s/2), (c + s/2 + d/2, self.margin/2 - s/2),
+                (c + s/2 + d/2, self.margin/2 + s/2), (c - s/2 + d/2, self.margin/2 + s/2)),
+                2)
+            if hasattr(self, "font"):
+                text_surface = self.font.render(f"R", True, color_key_display)
+                canvas.blit(text_surface, (c + d/2 - 0.19*font_size, self.margin/2 - 0.45*font_size))
+
         # Render stats
         if hasattr(self, "font"):
-            text_surface = self.font.render(f"Time: {self.current_time:.2f}s", True, (200, 200, 200))
-            canvas.blit(text_surface, (10, 10))
-            text_surface = self.font.render(f"Accuracy: {self.current_accuracy:.2f}%", True, (200, 200, 200))
-            canvas.blit(text_surface, (10, 10+self.font.get_linesize()))
+            info_display_text = [
+                    f"Time: {self.current_time:.2f}s",
+                    f"Accuracy: {self.current_accuracy:.2f}%",
+                    f"300x{self.count_300:n}",
+                    f"100x{self.count_100:n}",
+                    f"50x{self.count_50:n}",
+                    f"MISSx{self.count_missed:n}",
+                ]
+            for k_lines, text in enumerate(info_display_text):
+                text_surface = self.font.render(text, True, color_info_display)
+                canvas.blit(text_surface, (10, 10+k_lines*font_size))
 
         if self.render_mode == "human": # display with pygame
             if self.window is None:
@@ -291,7 +364,10 @@ class OsuEnv(gym.Env):
             self.window.blit(canvas, (0, 0))
             pygame.event.pump()
             pygame.display.flip()
-            self.clock.tick(self.metadata["render_fps"])
+            if self.dt != 0:
+                self.clock.tick(1/self.dt)
+            else:
+                self.clock.tick(1000.0) # render frame of near-zero length
             return None
 
         elif self.render_mode == "rgb_array": # return pixel array
