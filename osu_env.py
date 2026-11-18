@@ -301,8 +301,8 @@ class OsuEnv(gym.Env):
                 time_to_hit = obj["time"] - self.current_time
                 if time_to_hit > 0:
                     color = color_hit_circle
-                    approach_circle_radius = int(obj["radius"] + max(0, time_to_hit) * 80)
-                    pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, 2)
+                    approach_circle_radius = int(obj["radius"] * (1 + 3*max(0, time_to_hit)/self.approach_time))
+                    pygame.draw.circle(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, int(approach_circle_radius/30)+1)
                 else:
                     color = color_hit_circle_missed
                 pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]))
