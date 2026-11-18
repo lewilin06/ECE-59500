@@ -12,6 +12,7 @@ r.replay_id, r.rng_seed
 """
 
 # TODO [Lincoln] Figure out how to save experiences from osu_env as replays w/ replay.write_path()
+# TODO [Lincoln] Pull mods list from the replay and apply the mods to the map
 
 
 def get_replay(path):
