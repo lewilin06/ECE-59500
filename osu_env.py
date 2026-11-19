@@ -251,10 +251,55 @@ class OsuEnv(gym.Env):
         return observation
 
 
-    # [ATTRIBUTE] self.attributes.observation (?)
+    # [ATTRIBUTE] self.attributes.observation (for all of these rendering statistics)
     def _is_rendered(self, obj):
-        # [ATTRIBUTE] NOTE: this function may be adjusted to return other rendering/visibility statistics, like opacity and render type (hitobject vs. hit effect, etc.)
         return - (0.15 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
+
+    def _get_opacity(self, obj):
+        time_to_hit = obj["time"] - self.current_time
+        hit_circle_opacity = clamp((self.approach_time - time_to_hit) / (2 / 3 * self.approach_time), 0.0, 1.0)
+        approach_circle_opacity = clamp((self.approach_time - time_to_hit) / self.approach_time, 0.0, 1.0)
+        opacity_dict = {
+            "hit_circle" : hit_circle_opacity,
+            "approach_circle" : approach_circle_opacity,
+        }
+        return opacity_dict
+
+    def _get_obstruction(self, obj):
+        # Find the objects that may be obstructing one's view of obj
+        obstructing = []
+        for obstructing_obj in self.hit_objects:
+            if (obstructing_obj["time"] < obj["time"]) and (obstructing_obj["state"] == 0):
+                if (abs(obstructing_obj["x"]-obj["x"]) + abs(obstructing_obj["y"]-obj["y"])) < (obstructing_obj["radius"]+obj["radius"]):
+                    obstructing.append(obstructing_obj)
+        obstructing.reverse()
+
+        # Draw full opacity, white hit objects
+        r = obj["radius"]
+        temp_canvas = pygame.Surface((r * 2, r * 2))
+        temp_canvas.fill((0, 0, 0))
+        for obstructing_obj in obstructing:
+            dx = obstructing_obj["x"] - obj["x"]
+            dy = obstructing_obj["y"] - obj["y"]
+            # TODO [Lincoln] Assuming 100% opacity hit objects is not realistic... Also may want to consider approach circle
+            draw_circle_alpha(temp_canvas, (255, 255, 255), (r+dx, r+dy), obstructing_obj["radius"], alpha=self._get_opacity(obstructing_obj)["hit_circle"])
+
+        # Mask the canvas with the hit object shape
+        mask = pygame.Surface((r * 2, r * 2))
+        mask.fill((0, 0, 0))
+        pygame.draw.circle(mask, (255, 255, 255), (r, r), r)
+        temp_canvas.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+
+        # Calculate the averaged visual obstruction
+        max_pixel_value = sum(pygame.transform.average_color(mask)[0:3])/3
+        total_pixel_value = sum(pygame.transform.average_color(temp_canvas)[0:3])/3
+        obstruction = total_pixel_value/max_pixel_value
+
+        # Adjust for obj opacity
+        opacity = self._get_opacity(obj)["hit_circle"]
+        total_obstruction = 1 - opacity*(1-obstruction)
+        return total_obstruction
+
 
 
     def render(self):
@@ -273,19 +318,20 @@ class OsuEnv(gym.Env):
         color_key_display       = (255, 255, 255) # white
         color_key_display_bg    = (70, 70, 100) # blue; desaturated
         color_hit_circle        = (255, 100, 100) # red; light
-        color_hit_circle_missed = (255, 200, 50) # orange; light
         color_hit_circle_border = (255, 255, 255) # white
         color_approach_circle   = (200, 200, 200) # gray; light
         color_hit_300           = (50, 200, 50) # green
         color_hit_100           = (50, 140, 210) # blue
         color_hit_50            = (210, 130, 30) # orange
-        color_miss              = (150, 50, 50) # red; dark
+        color_miss              = (190, 50, 50) # red
 
         canvas = pygame.Surface((self.width+2*self.margin, self.height+2*self.margin))
         canvas.fill(color_bg)
 
         # Draw playfield border
         pygame.draw.polygon(canvas, color_playfield_border, ((self.margin, self.margin), (self.margin+self.width, self.margin), (self.margin+self.width, self.margin+self.height), (self.margin, self.margin+self.height)), 2)
+
+        # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
 
         # Draw hit objects
         to_render = []
@@ -301,9 +347,9 @@ class OsuEnv(gym.Env):
 
         for obj in to_render:
             if obj["state"] == 0: # upcoming
+                self._get_obstruction(obj)
                 time_to_hit = obj["time"] - self.current_time
-                hit_circle_opacity = clamp((self.approach_time - time_to_hit)/(2/3 * self.approach_time), 0.0, 1.0)
-                approach_circle_opacity = clamp((self.approach_time - time_to_hit)/self.approach_time, 0.0, 1.0)
+                hit_circle_opacity, approach_circle_opacity = list(self._get_opacity(obj).values())
                 if time_to_hit > 0:
                     approach_circle_radius = int(obj["radius"] * (1 + 3*max(0, time_to_hit)/self.approach_time))
                     draw_circle_alpha(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)

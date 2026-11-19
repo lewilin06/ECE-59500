@@ -4,7 +4,7 @@ import pygame
 from math_utils import clamp
 
 
-def draw_circle_alpha(target_surf, color, center, radius, width=0, alpha=255):
+def draw_circle_alpha(target_surf, color, center, radius, width=0, alpha=1.0):
     if alpha <= 0 or radius <= 0:
         return
 
