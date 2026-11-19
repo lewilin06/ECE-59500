@@ -26,3 +26,7 @@ def shift_point_radial(pos, r, theta, is_degrees=False, bounds=None):
 
 def clamp(x, low, high):
     return max(min(x, high), low)
+
+
+def get_angle(x0, y0, x1, y1):
+    return math.atan2(y0 - y1, x1 - x0)

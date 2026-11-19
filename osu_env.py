@@ -6,7 +6,7 @@ import pygame # for visualization
 
 from convert import load_osu_beatmap, generate_osu_beatmap
 from osu_utils import ar_to_seconds, od_to_hitwindows
-from math_utils import clamp
+from math_utils import clamp, get_angle
 from render_utils import draw_circle_alpha
 
 
@@ -25,6 +25,19 @@ class OsuEnv(gym.Env):
 
     def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10):
         super().__init__()
+
+        # TODO [Lincoln] [constant_angle_nerf] REMOVE
+        self.flag_object_state_change = None
+        self.constant_angle_nerf_factor = 0.0
+        self.max_constant_angle_nerf_factor = 1.0
+        self.constant_angle_nerf_momentum = 0.7
+        self.constant_angle_nerf_similarity_exp = 4.0
+        self.prev_pos = None
+        self.prev_dir = None
+        self.prev_angle = None
+        self.cur_pos = None
+        self.cur_dir = None
+        self.cur_angle = None
 
         self.width = width
         self.height = height
@@ -52,6 +65,7 @@ class OsuEnv(gym.Env):
 
         self.render_mode = render_mode
         self.dt = 1/60.0  # default: 60fps
+        self.timewarp = 1.0  # default: 1.0x
 
         self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0} # default values; generally overwritten
         self.approach_time = ar_to_seconds(self.map_params["ar"])
@@ -62,7 +76,7 @@ class OsuEnv(gym.Env):
         self.current_time = 0.0
         self.current_timestep = 0
         self.current_accuracy = 100.0
-        self.hit_objects = []
+        self.hit_objects = []  # TODO [Lincoln] split into prerender, prehit, posthit, and postrender for efficiency
         self.replay = None
 
         self.count_missed = 0
@@ -82,6 +96,16 @@ class OsuEnv(gym.Env):
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
+
+        # TODO [Lincoln] [constant_angle_nerf] REMOVE
+        self.flag_object_state_change = False
+        self.constant_angle_nerf_factor = 0.0
+        self.prev_pos = None
+        self.prev_dir = None
+        self.prev_angle = None
+        self.cur_pos = None
+        self.cur_dir = None
+        self.cur_angle = None
 
         self.current_time = 0.0
         self.current_timestep = 0
@@ -125,6 +149,7 @@ class OsuEnv(gym.Env):
     # [ATTRIBUTE] self.attributes.observation
     # [ATTRIBUTE] self.attributes.reward
     def step(self, action):
+
         # [ATTRIBUTE] self.attributes.action
         target_x, target_y, self.click_val['L'], self.click_val['R'] = action
 
@@ -141,7 +166,9 @@ class OsuEnv(gym.Env):
 
         if self.replay:
             self.dt = self.replay[self.current_timestep]['time_delta']
-        self.current_time += self.dt
+            self.current_time += self.dt
+        else:
+            self.current_time += self.dt * self.timewarp
 
         # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
         reward = 0.0
@@ -171,10 +198,12 @@ class OsuEnv(gym.Env):
             # Miss detection
             # [ATTRIBUTE] self.attributes.reward
             if time_diff > self.error_window_50: # MISS: waited too long
+                self.flag_object_state_change = True
                 obj["state"] = 1
                 reward -= 1.0
                 continue
             if abs(time_diff) > self.error_window_50 and click_to_register: # MISS: clicked too early (pseudo notelock)
+                self.flag_object_state_change = True
                 click_to_register = False
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
@@ -185,6 +214,7 @@ class OsuEnv(gym.Env):
             # Hit detection
             # [ATTRIBUTE] self.attributes.reward
             if abs(time_diff) <= self.error_window_50 and click_to_register:
+                self.flag_object_state_change = True
                 click_to_register = False
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
@@ -198,6 +228,69 @@ class OsuEnv(gym.Env):
                         obj["state"] = 4
                         reward += 0.5
                     break
+
+            # TODO [Lincoln] [constant_angle_nerf] REMOVE
+            if self.flag_object_state_change:
+                self.flag_object_state_change = False
+                if True:
+                    self.prev_pos = self.cur_pos
+                    self.prev_dir = self.cur_dir
+                    self.prev_angle = self.cur_angle
+                    for i, ob in enumerate(self.hit_objects):
+                        if ob["state"] == 0:
+                            o = self.hit_objects[i-1]
+                            self.cur_pos = (o["x"], o["y"])
+                            if self.prev_pos:
+                                #print(self.cur_pos, self.prev_pos)
+                                self.cur_dir = get_angle(self.prev_pos[0], self.prev_pos[1], self.cur_pos[0], self.cur_pos[1]) % (2*np.pi)
+                                if self.prev_dir:
+                                    #print(self.cur_dir, self.prev_dir)
+                                    self.cur_angle = (self.cur_dir-self.prev_dir) % (2*np.pi)
+                                    if self.prev_angle:
+                                        #print(self.cur_angle, self.prev_angle)
+                                        angle_change = min(abs((self.cur_angle-self.prev_angle) % (2*np.pi)), abs((self.prev_angle-self.cur_angle) % (2*np.pi)))
+                                        #print(angle_change/np.pi)
+                                        angle_similarity = (1-angle_change/np.pi)**self.constant_angle_nerf_similarity_exp
+                                        avg_angle_normalized = 2*abs(0.5-(self.cur_angle)/(2*np.pi))  # bad variable name..
+                                        angle_readability = max(1.0*avg_angle_normalized**1.0, 0.6*(1-avg_angle_normalized)**2.0)
+                                        #print(avg_angle_normalized)
+                                        #print(angle_similarity, angle_readability)
+                                        self.constant_angle_nerf_factor = (1-self.constant_angle_nerf_momentum)*self.max_constant_angle_nerf_factor*angle_similarity*angle_readability + (self.constant_angle_nerf_momentum)*self.constant_angle_nerf_factor
+                                        #print(self.constant_angle_nerf_factor)
+                                #print()
+                            break
+                else:
+                    current = None
+                    index = None
+                    for k, o in enumerate(self.hit_objects):
+                        if o["state"] == 0:
+                            index = k-1
+                            current = self.hit_objects[index]
+                            index -= 1
+
+                    minimum_angle_relevancy_time = 2.0
+                    maximum_angle_relevancy_time = 0.2
+
+                    constantAngleCount = 0.0
+                    currentTimeGap = 0.0
+
+                    loopObjPrev0 = current
+                    loopObjPrev1 = None
+                    loopObjPrev2 = None
+
+                    while (currentTimeGap < minimum_angle_relevancy_time):
+
+                        if (index < 0):
+                            break
+                        loopObj = self.hit_objects[index]
+
+                        if (loopObj == None):
+                            break
+
+                        longIntervalFactor = 1 - clamp((loopObj.AdjustedDeltaTime - maximum_angle_relevancy_time) / (minimum_angle_relevancy_time - maximum_angle_relevancy_time), 0.0, 1.0)
+
+                        # aaa this requires different handling :<
+
 
         # Count one click as registered
         for k in list(self.click_to_register.keys()):
@@ -355,7 +448,6 @@ class OsuEnv(gym.Env):
 
         for obj in to_render:
             if obj["state"] == 0: # upcoming
-                self._get_obstruction(obj)
                 time_to_hit = obj["time"] - self.current_time
                 hit_circle_opacity, approach_circle_opacity = list(self._get_opacity(obj).values())
                 if time_to_hit > 0:
@@ -411,6 +503,7 @@ class OsuEnv(gym.Env):
                     f"100x{self.count_100:n}",
                     f"50x{self.count_50:n}",
                     f"MISSx{self.count_missed:n}",
+                    f"{self.constant_angle_nerf_factor:.3f}", # TODO [Lincoln] [constant_angle_nerf] REMOVE
                 ]
             for k_lines, text in enumerate(info_display_text):
                 text_surface = self.font.render(text, True, color_info_display)
@@ -426,10 +519,13 @@ class OsuEnv(gym.Env):
             self.window.blit(canvas, (0, 0))
             pygame.event.pump()
             pygame.display.flip()
+            framerate = 1000.0
             if self.dt != 0:
-                self.clock.tick(1/self.dt)
-            else:
-                self.clock.tick(1000.0) # render frame of near-zero length
+                if self.replay:
+                    framerate = self.timewarp/self.dt
+                else:
+                    framerate = 1/self.dt
+            self.clock.tick(framerate) # render frame of near-zero length
             return None
 
         elif self.render_mode == "rgb_array": # return pixel array
