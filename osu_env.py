@@ -256,6 +256,7 @@ class OsuEnv(gym.Env):
         return - (0.15 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
 
     def _get_opacity(self, obj):
+        # TODO [Lincoln] Implement +HD (self.mods["hd"]) support for opacity calculation
         time_to_hit = obj["time"] - self.current_time
         hit_circle_opacity = clamp((self.approach_time - time_to_hit) / (2 / 3 * self.approach_time), 0.0, 1.0)
         approach_circle_opacity = clamp((self.approach_time - time_to_hit) / self.approach_time, 0.0, 1.0)
@@ -265,7 +266,9 @@ class OsuEnv(gym.Env):
         }
         return opacity_dict
 
-    def _get_obstruction(self, obj):
+    def _get_visibility(self, obj, object_transparency_factor=0.8, approach_circle_visibility_factor=0.2):
+        # Range: [0.0, 1.0],  where 0.0 is complete obstruction or 0% opacity and 1.0 is perfect visibility with no obstruction
+
         # Find the objects that may be obstructing one's view of obj
         obstructing = []
         for obstructing_obj in self.hit_objects:
@@ -282,7 +285,9 @@ class OsuEnv(gym.Env):
             dx = obstructing_obj["x"] - obj["x"]
             dy = obstructing_obj["y"] - obj["y"]
             # TODO [Lincoln] Assuming 100% opacity hit objects is not realistic... Also may want to consider approach circle
-            draw_circle_alpha(temp_canvas, (255, 255, 255), (r+dx, r+dy), obstructing_obj["radius"], alpha=self._get_opacity(obstructing_obj)["hit_circle"])
+            #  -> tentative fix: object_transparency_factor & approach_circle_visibility_factor
+            # TODO [Lincoln] Implement +HD (self.mods["hd"]) support for approach_circle_visibility_factor
+            draw_circle_alpha(temp_canvas, (255, 255, 255), (r+dx, r+dy), obstructing_obj["radius"], alpha=object_transparency_factor*self._get_opacity(obstructing_obj)["hit_circle"])
 
         # Mask the canvas with the hit object shape
         mask = pygame.Surface((r * 2, r * 2))
@@ -295,10 +300,13 @@ class OsuEnv(gym.Env):
         total_pixel_value = sum(pygame.transform.average_color(temp_canvas)[0:3])/3
         obstruction = total_pixel_value/max_pixel_value
 
-        # Adjust for obj opacity
-        opacity = self._get_opacity(obj)["hit_circle"]
-        total_obstruction = 1 - opacity*(1-obstruction)
-        return total_obstruction
+        # Calculate and return total visibility
+        opacity = self._get_opacity(obj)
+        # TODO [Lincoln] Better approach circle handling
+        obj_visibility = object_transparency_factor*opacity["hit_circle"]*(1.0-obstruction)
+        approach_circle_visibility = opacity["approach_circle"]
+        visibility = (1-approach_circle_visibility_factor)*obj_visibility + (approach_circle_visibility_factor)*approach_circle_visibility
+        return visibility
 
 
 
