@@ -5,9 +5,9 @@ import numpy as np
 import pygame # for visualization
 
 from convert import load_osu_beatmap, generate_osu_beatmap
-from osu_utils import ar_to_seconds, od_to_hitwindows
-from math_utils import clamp
-from render_utils import draw_circle_alpha
+from utils.osu_utils import ar_to_seconds, od_to_hitwindows
+from utils.math_utils import clamp
+from utils.render_utils import draw_circle_alpha
 
 
 # TODO:

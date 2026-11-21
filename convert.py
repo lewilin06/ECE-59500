@@ -1,8 +1,8 @@
 
 import numpy as np
 
-from math_utils import shift_point_radial
-from osu_utils import cs_to_radius
+from utils.math_utils import shift_point_radial
+from utils.osu_utils import cs_to_radius
 
 # Access text file
 # Read text
