@@ -1,8 +1,10 @@
+from logging import exception
 
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
 import pygame # for visualization
+from collections import deque
 
 from convert import load_osu_beatmap, generate_osu_beatmap
 from utils.osu_utils import ar_to_seconds, od_to_hitwindows
@@ -22,6 +24,7 @@ from utils.render_utils import draw_circle_alpha
 
 class OsuEnv(gym.Env):
     metadata = {"render_modes": ["human", "rgb_array"]}
+    state_to_hit_type = {0:"UPCOMING", 1:"MISS", 2:"300", 3:"100", 4:"50"}
 
     def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10):
         super().__init__()
@@ -60,6 +63,9 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Line 19 in https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs
 
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
+        self.cursor_trail_length = 20
+        self.cursor_trail_fadetime = 0.25
+        self.cursor_pos_history = deque(maxlen=self.cursor_trail_length)
         self.current_time = 0.0
         self.current_timestep = 0
         self.current_accuracy = 100.0
@@ -140,7 +146,7 @@ class OsuEnv(gym.Env):
         self.click_held['R'] = (self.click_val['R'] > 0.5)
         click_to_register = np.array(list(self.click_to_register.values()), dtype=bool).any()
 
-        if self.replay:
+        if self.replay:  # replays use slightly different timing update mechanics
             self.dt = self.replay[self.current_timestep]['time_delta']
             self.current_time += self.dt
         else:
@@ -317,34 +323,44 @@ class OsuEnv(gym.Env):
         if self.render_mode is None:
             return None
 
-        font_size = 0
+        font_size = None
         if hasattr(self, "font"):
             font_size = self.font.get_linesize()
 
-        color_bg                = (20, 20, 30) # blue; dark; desaturated
-        color_playfield_border  = (200, 200, 200) # gray; light
-        color_info_display      = (200, 200, 200) # gray; light
-        color_cursor_fill       = (255, 255, 255) # white
-        color_cursor_outline    = (255, 0, 128) # pink; dark
-        color_key_display       = (255, 255, 255) # white
-        color_key_display_bg    = (70, 70, 100) # blue; desaturated
-        color_hit_circle        = (255, 100, 100) # red; light
-        color_hit_circle_border = (255, 255, 255) # white
-        color_approach_circle   = (200, 200, 200) # gray; light
-        color_hit_300           = (50, 200, 50) # green
-        color_hit_100           = (50, 140, 210) # blue
-        color_hit_50            = (210, 130, 30) # orange
-        color_miss              = (190, 50, 50) # red
+        colors = {
+            "gui" : {
+                "key_display"       : (255, 255, 255), # white
+                "key_display_bg"    : (70, 70, 100), # blue; desaturated
+                "info_display"      : (200, 200, 200), # gray; light
+            },
+            "playfield" : {
+                "bg"                : (20, 20, 30), # blue; dark; desaturated
+                "playfield_border"  : (200, 200, 200), # gray; light
+                "cursor_fill"       : (255, 255, 255), # white
+                "cursor_outline"    : (255, 0, 128), # pink; dark
+                "cursor_trail"      : (255, 128, 192), # pink
+            },
+            "hit_objects" : {
+                "hit_circle"        : (255, 100, 100), # red; light
+                "hit_circle_border" : (255, 255, 255), # white
+                "approach_circle"   : (200, 200, 200), # gray; light
+                "hit_300"           : (50, 200, 50), # green
+                "hit_100"           : (50, 140, 210), # blue
+                "hit_50"            : (210, 130, 30), # orange
+                "miss"              : (190, 50, 50), # red
+            },
+        }
+
 
         canvas = pygame.Surface((self.width+2*self.margin, self.height+2*self.margin))
-        canvas.fill(color_bg)
+        canvas.fill(colors["playfield"]["bg"])
 
         # Draw playfield border
-        pygame.draw.polygon(canvas, color_playfield_border, ((self.margin, self.margin), (self.margin+self.width, self.margin), (self.margin+self.width, self.margin+self.height), (self.margin, self.margin+self.height)), 2)
+        pygame.draw.polygon(canvas, colors["playfield"]["playfield_border"], ((self.margin, self.margin), (self.margin+self.width, self.margin), (self.margin+self.width, self.margin+self.height), (self.margin, self.margin+self.height)), 2)
 
         # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
 
-        # Draw hit objects
+        ## Draw hit objects
         to_render = []
         num_upcoming = 0
         for obj in self.hit_objects:
@@ -357,54 +373,71 @@ class OsuEnv(gym.Env):
         to_render.reverse()
 
         for obj in to_render:
-            if obj["state"] == 0: # upcoming
-                time_to_hit = obj["time"] - self.current_time
-                hit_circle_opacity, approach_circle_opacity = list(self._get_opacity(obj).values())
-                if time_to_hit > 0:
-                    approach_circle_radius = int(obj["radius"] * (1 + 3*max(0, time_to_hit)/self.approach_time))
-                    draw_circle_alpha(canvas, color_approach_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)
-                draw_circle_alpha(canvas, color_hit_circle, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"])-int(0.08*obj["radius"]+1), alpha=0.75*hit_circle_opacity)
-                draw_circle_alpha(canvas, color_hit_circle_border, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), int(obj["radius"]), int(0.08*obj["radius"]+1), alpha=hit_circle_opacity)
-            elif obj["state"] in (2, 3, 4): # hit
-                color = color_hit_300 if obj["state"]==2 else (color_hit_100 if obj["state"]==3 else color_hit_50)
-                pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)
-            elif obj["state"] == 1: # missed
-                pygame.draw.circle(canvas, color_miss, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6)
+            match obj["state"]:
+                case 0:  # upcoming
+                    time_to_hit = obj["time"] - self.current_time
+                    hit_circle_opacity, approach_circle_opacity = list(self._get_opacity(obj).values())
+                    object_center = (int(obj["x"]+self.margin), int(obj["y"]+self.margin))
 
-        # Draw cursor
-        pygame.draw.circle(canvas, color_cursor_fill, (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin)), 8)
-        pygame.draw.circle(canvas, color_cursor_outline, (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin)), 8, 2)
+                    # draw hit circle
+                    draw_circle_alpha(canvas, colors["hit_objects"]["hit_circle"], object_center, int(obj["radius"])-int(0.08*obj["radius"]+1), alpha=0.75*hit_circle_opacity)
+                    draw_circle_alpha(canvas, colors["hit_objects"]["hit_circle_border"], object_center, int(obj["radius"]), int(0.08*obj["radius"]+1), alpha=hit_circle_opacity)
 
-        # Draw keypress display
-        c = (self.width + 2*self.margin) / 2  # centering
+                    # draw approach circle
+                    if time_to_hit > 0:
+                        approach_circle_radius = int(obj["radius"] * (1 + 3*max(0, time_to_hit)/self.approach_time))
+                        draw_circle_alpha(canvas, colors["hit_objects"]["approach_circle"], object_center, approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)
+
+                case 1:  # missed
+                    pygame.draw.circle(canvas, colors["hit_objects"]["miss"], (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6)
+
+                case (2, 3, 4):  # hit
+                    hit_type = f"hit_{OsuEnv.state_to_hit_type[obj['state']]}"
+                    color = colors["hit_objects"][hit_type]
+                    pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)
+
+                case _:  # unknown state
+                    Exception("Unknown hitobject state")
+
+        ## Draw cursor
+        cursor_center = (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin))
+        for c, t in self.cursor_pos_history:
+            dt = self.current_time - t
+            if 0 <= dt < self.cursor_trail_fadetime:
+                alpha = 0.6 * (1 - dt/self.cursor_trail_fadetime)**3
+                draw_circle_alpha(canvas, colors["playfield"]["cursor_trail"], c, 5, alpha=alpha)
+        pygame.draw.circle(canvas, colors["playfield"]["cursor_fill"], cursor_center, 8)
+        pygame.draw.circle(canvas, colors["playfield"]["cursor_outline"], cursor_center, 8, 2)
+        self.cursor_pos_history.append((cursor_center, self.current_time))
+
+        ## Draw keypress display
+        key_list = list(self.click_held.keys())
         s = 30  # size
         d = s + 20  # distance
-        if self.click_held['L']:
-            pygame.draw.polygon(
-                canvas, color_key_display_bg,
-                ((c - s/2 - d/2, self.margin/2 - s/2), (c + s/2 - d/2, self.margin/2 - s/2),
-                (c + s/2 - d/2, self.margin/2 + s/2), (c - s/2 - d/2, self.margin/2 + s/2)))
-            pygame.draw.polygon(
-                canvas, color_key_display,
-                ((c - s/2 - d/2, self.margin/2 - s/2), (c + s/2 - d/2, self.margin/2 - s/2),
-                (c + s/2 - d/2, self.margin/2 + s/2), (c - s/2 - d/2, self.margin/2 + s/2)), 2)
-            if hasattr(self, "font"):
-                text_surface = self.font.render(f"L", True, color_key_display)
-                canvas.blit(text_surface, (c - d/2 - 0.17*font_size, self.margin/2 - 0.45*font_size))
-        if self.click_held['R']:
-            pygame.draw.polygon(
-                canvas, color_key_display_bg,
-                ((c - s/2 + d/2, self.margin/2 - s/2), (c + s/2 + d/2, self.margin/2 - s/2),
-                (c + s/2 + d/2, self.margin/2 + s/2), (c - s/2 + d/2, self.margin/2 + s/2)))
-            pygame.draw.polygon(
-                canvas, color_key_display,
-                ((c - s/2 + d/2, self.margin/2 - s/2), (c + s/2 + d/2, self.margin/2 - s/2),
-                (c + s/2 + d/2, self.margin/2 + s/2), (c - s/2 + d/2, self.margin/2 + s/2)), 2)
-            if hasattr(self, "font"):
-                text_surface = self.font.render(f"R", True, color_key_display)
-                canvas.blit(text_surface, (c + d/2 - 0.19*font_size, self.margin/2 - 0.45*font_size))
+        c = ((self.width/2 + self.margin) - (len(key_list)*d/2 - s/2), (self.margin/2) - (s/2))  # centering
+        for key in key_list:
+            if self.click_held[key]:
+                o = None  # offset
+                a = (None, None)  # adjustment
+                match key:
+                    case 'L':
+                        o = 0
+                        a = (+0.55, +0.30)
+                    case 'R':
+                        o = 1
+                        a = (+0.50, +0.30)
+                    case _:
+                        Exception("Unknown keypress")
+                c = (c[0]+d*o, c[1])  # top-left centering, in pixels
+                a = (a[0]*font_size, a[1]*font_size)  # positional adjustment for text, based on the font, in pixels
+                bounds = ((c[0], c[1]), (c[0]+s, c[1]), (c[0]+s, c[1]+s), (c[0], c[1]+s))  # coordinates of vertices for the current key display box
+                pygame.draw.polygon(canvas, colors["gui"]["key_display_bg"], bounds)
+                pygame.draw.polygon(canvas, colors["gui"]["key_display"], bounds, 2)
+                if hasattr(self, "font"):
+                    text_surface = self.font.render(key, True, colors["gui"]["key_display"])
+                    canvas.blit(text_surface, (c[0]+a[0], c[1]+a[1]))
 
-        # Render stats
+        ## Render stats
         if hasattr(self, "font"):
             info_display_text = [
                     f"Time: {self.current_time:.2f}s",
@@ -415,31 +448,42 @@ class OsuEnv(gym.Env):
                     f"MISSx{self.count_missed:n}",
                 ]
             for k_lines, text in enumerate(info_display_text):
-                text_surface = self.font.render(text, True, color_info_display)
-                canvas.blit(text_surface, (10, 10+k_lines*font_size))
+                text_surface = self.font.render(text, True, colors["gui"]["info_display"])
+                c = (10, 10)  # top-left centering for stats display, in pixels
+                o = (0, k_lines*font_size)  # offset for the current stat, in pixels
+                canvas.blit(text_surface, (c[0]+o[0], c[1]+o[1]))
 
-        if self.render_mode == "human": # display with pygame
-            if self.window is None:
-                pygame.display.init()
-                self.window = pygame.display.set_mode((self.width+2*self.margin, self.height+2*self.margin))
-            if self.clock is None:
-                self.clock = pygame.time.Clock()
+        match self.render_mode:
+            case "human":  # display with pygame
+                if self.window is None:
+                    pygame.display.init()
+                    self.window = pygame.display.set_mode((
+                        self.margin + self.width  + self.margin,
+                        self.margin + self.height + self.margin
+                    ))
+                if self.clock is None:
+                    self.clock = pygame.time.Clock()
 
-            self.window.blit(canvas, (0, 0))
-            pygame.event.pump()
-            pygame.display.flip()
+                self.window.blit(canvas, (0, 0))
+                pygame.event.pump()
+                pygame.display.flip()
 
-            framerate = 1000.0
-            if self.dt != 0:
-                if self.replay:
-                    framerate = self.timewarp / self.dt
+                if self.dt != 0:
+                    if self.replay:  # replays use slightly different timing update mechanics
+                        framerate = self.timewarp / self.dt
+                    else:
+                        framerate = 1.0 / self.dt
                 else:
-                    framerate = 1.0 / self.dt
-            self.clock.tick(framerate) # render frame of near-zero length
-            return None
+                    framerate = 1000.0  # default: render frame of near-zero length
+                self.clock.tick(framerate)
+                return None
 
-        elif self.render_mode == "rgb_array": # return pixel array
-            return np.transpose(pygame.surfarray.array3d(canvas), (1, 0, 2))
+            case "rgb_array":  # return pixel array
+                return np.transpose(pygame.surfarray.array3d(canvas), (1, 0, 2))
+
+            case _:
+                Exception("Unknown render_mode")
+                return None
 
 
     def close(self):
