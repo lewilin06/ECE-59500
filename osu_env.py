@@ -262,6 +262,7 @@ class OsuEnv(gym.Env):
 
     # [ATTRIBUTE] self.attributes.observation (for all of these rendering statistics)
     def _is_rendered(self, obj):
+        # TODO [Lincoln] Implement a better lower bound..
         return - (0.15 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
 
     def _get_opacity(self, obj):
@@ -389,12 +390,16 @@ class OsuEnv(gym.Env):
                         draw_circle_alpha(canvas, colors["hit_objects"]["approach_circle"], object_center, approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)
 
                 case 1:  # missed
-                    pygame.draw.circle(canvas, colors["hit_objects"]["miss"], (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6)
+                    dt = self.current_time - obj["time"]
+                    alpha = 1.0 * min(1, ((1 - dt/(0.15+self.error_window_50))/0.4)**3)
+                    draw_circle_alpha(canvas, colors["hit_objects"]["miss"], (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6, alpha=alpha)
 
-                case (2, 3, 4):  # hit
-                    hit_type = f"hit_{OsuEnv.state_to_hit_type[obj['state']]}"
+                case state if obj["state"] in {2, 3, 4}:  # hit
+                    dt = self.current_time - obj["time"]
+                    alpha = 1.0 * min(1, ((1 - dt/(0.15+self.error_window_50))/0.4)**3)
+                    hit_type = f"hit_{OsuEnv.state_to_hit_type[state]}"
                     color = colors["hit_objects"][hit_type]
-                    pygame.draw.circle(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, 4)
+                    draw_circle_alpha(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, width=4, alpha=alpha)
 
                 case _:  # unknown state
                     Exception("Unknown hitobject state")
