@@ -52,8 +52,9 @@ class OsuEnv(gym.Env):
 
         self.render_mode = render_mode
         self.dt = 1/60.0  # default: 60fps
+        self.timewarp = 1.0  # default: 1.0x
 
-        self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0} # default values; generally overwritten
+        self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0}  # default values; generally overwritten
         self.approach_time = ar_to_seconds(self.map_params["ar"])
         self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
         # TODO [Lincoln] Line 19 in https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs
@@ -62,7 +63,7 @@ class OsuEnv(gym.Env):
         self.current_time = 0.0
         self.current_timestep = 0
         self.current_accuracy = 100.0
-        self.hit_objects = []
+        self.hit_objects = []  # TODO [Lincoln] split into prerender, prehit, posthit, and postrender for efficiency
         self.replay = None
 
         self.count_missed = 0
@@ -141,7 +142,9 @@ class OsuEnv(gym.Env):
 
         if self.replay:
             self.dt = self.replay[self.current_timestep]['time_delta']
-        self.current_time += self.dt
+            self.current_time += self.dt
+        else:
+            self.current_time += self.dt * self.timewarp
 
         # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
         reward = 0.0
@@ -355,7 +358,6 @@ class OsuEnv(gym.Env):
 
         for obj in to_render:
             if obj["state"] == 0: # upcoming
-                self._get_obstruction(obj)
                 time_to_hit = obj["time"] - self.current_time
                 hit_circle_opacity, approach_circle_opacity = list(self._get_opacity(obj).values())
                 if time_to_hit > 0:
@@ -426,10 +428,14 @@ class OsuEnv(gym.Env):
             self.window.blit(canvas, (0, 0))
             pygame.event.pump()
             pygame.display.flip()
+
+            framerate = 1000.0
             if self.dt != 0:
-                self.clock.tick(1/self.dt)
-            else:
-                self.clock.tick(1000.0) # render frame of near-zero length
+                if self.replay:
+                    framerate = self.timewarp / self.dt
+                else:
+                    framerate = 1.0 / self.dt
+            self.clock.tick(framerate) # render frame of near-zero length
             return None
 
         elif self.render_mode == "rgb_array": # return pixel array
