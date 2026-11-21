@@ -63,8 +63,8 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Line 19 in https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs
 
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
-        self.cursor_trail_length = 20
         self.cursor_trail_fadetime = 0.25
+        self.cursor_trail_length = int(100*self.cursor_trail_fadetime)
         self.cursor_pos_history = deque(maxlen=self.cursor_trail_length)
         self.current_time = 0.0
         self.current_timestep = 0
