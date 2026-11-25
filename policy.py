@@ -1,12 +1,17 @@
 
 import numpy as np
 
+from attributes import attributes as attr
 from replay import get_replay
 
 
 # for defining (possibly parameterized and possibly stochastic) policies that map OBSERVATION -> (distribution of) ACTION(s)
 # [ATTRIBUTE] self.attributes.policy
 # [ATTRIBUTE] self.attributes.action (?)
+
+
+def get_action(env, options=None):
+    return None
 
 
 def get_action_hardcoded(env, options=None):

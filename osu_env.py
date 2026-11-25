@@ -1,4 +1,3 @@
-from logging import exception
 
 import gymnasium as gym
 from gymnasium import spaces
@@ -6,6 +5,7 @@ import numpy as np
 import pygame # for visualization
 from collections import deque
 
+from attributes import attributes as attr
 from convert import load_osu_beatmap, generate_osu_beatmap
 from utils.osu_utils import ar_to_seconds, od_to_hitwindows
 from utils.math_utils import clamp
@@ -23,8 +23,8 @@ from utils.render_utils import draw_circle_alpha
 
 
 class OsuEnv(gym.Env):
-    metadata = {"render_modes": ["human", "rgb_array"]}
-    state_to_hit_type = {0:"UPCOMING", 1:"MISS", 2:"300", 3:"100", 4:"50"}
+    metadata = {"render_modes": ["human", "rgb_array"]} # may be reworked
+    state_to_hit_type = {0:"UPCOMING", 1:"MISS", 2:"300", 3:"100", 4:"50"} # may be reworked
 
     def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10):
         super().__init__()
@@ -315,7 +315,7 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Better approach circle handling
         obj_visibility = object_transparency_factor*opacity["hit_circle"]*(1.0-obstruction)
         approach_circle_visibility = opacity["approach_circle"]
-        visibility = (1-approach_circle_visibility_factor)*obj_visibility + (approach_circle_visibility_factor)*approach_circle_visibility
+        visibility = (1.0-approach_circle_visibility_factor)*obj_visibility + approach_circle_visibility_factor*approach_circle_visibility
         return visibility
 
 
