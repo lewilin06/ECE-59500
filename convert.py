@@ -80,6 +80,7 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
                 # We prioritize basic hit circles (bit 0) and slider heads (bit 1) as discrete click targets
                 is_circle = (obj_type & 1) != 0
                 is_slider = (obj_type & 2) != 0
+                is_spinner = None  # not yet implemented...
 
                 if is_circle or is_slider:
                     hit_objects.append({

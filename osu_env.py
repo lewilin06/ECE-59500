@@ -34,14 +34,55 @@ class OsuEnv(gym.Env):
         self.margin = margin
         self.max_objects = max_objects
 
-        # Tentative action space: [cursor_x, cursor_y, click_action_L, click_action_R]
-        # [ATTRIBUTE] self.attributes.action  NOTE: click_action(s) may be adjusted via a humanization attribute from [0, 1] to (-\infty, 1] and be force-based, similar to humanized aim. The registered input would still be active exactly when the key is pressed in [0, 0.5]. I've not explained this well so ask me if you've got questions :D
-        self.action_space = spaces.Box(
-            low=np.array([-margin, -margin, 0.0, 0.0], dtype=np.float32),
-            high=np.array([width+margin, height+margin, 1.0, 1.0], dtype=np.float32),
-            shape=(4,),
-            dtype=np.float32
-        )
+        # [ATTRIBUTE] self.attributes.action  NOTE: Although the agent is allowed to *attempt* unbounded velocity and acceleration, the step() function should ensure realistic movement. Further, the action noise may scale with attempted action rather than true movement, such that attempted extreme movements will be highly imprecise.
+        action_space_click_list = {
+            "position":  # [keyL, keyR], where a key is valued 1.0 when fully pressed, 0.0 when not pressed at all, and goes negative if the agent's finger is above the key
+                spaces.Box(
+                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
+                    high=np.array([1.0, 1.0], dtype=np.float32),
+                    shape=(2,),
+                    dtype=np.float32
+                ),
+            "velocity":  # [d[keyL]/dt, d[keyR]/dt]
+                spaces.Box(
+                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
+                    high=np.array([np.inf, np.inf], dtype=np.float32),
+                    shape=(2,),
+                    dtype=np.float32
+                ),
+            "acceleration":  # [d^2[keyL]/dt^2, d^2[keyR]/dt^2]
+                spaces.Box(
+                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
+                    high=np.array([np.inf, np.inf], dtype=np.float32),
+                    shape=(2,),
+                    dtype=np.float32
+                ),
+        }
+        action_space_aim_list = {
+            "position":  # [cursor_x, cursor_y]
+                spaces.Box(
+                    low=np.array([-margin, -margin], dtype=np.float32),
+                    high=np.array([width+margin, height+margin], dtype=np.float32),
+                    shape=(2,),
+                    dtype=np.float32
+                ),
+            "velocity":  # [d[cursor_x]/dt, d[cursor_y]/dt]
+                spaces.Box(
+                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
+                    high=np.array([np.inf, np.inf], dtype=np.float32),
+                    shape=(2,),
+                    dtype=np.float32
+                ),
+            "acceleration":  # [d^2[cursor_x]/dt^2, d^2[cursor_y]/dt^2]
+                spaces.Box(
+                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
+                    high=np.array([np.inf, np.inf], dtype=np.float32),
+                    shape=(2,),
+                    dtype=np.float32
+                ),
+        }
+        self.action_space = spaces.Tuple((action_space_aim_list[attr.action.aim.space], action_space_click_list[attr.action.click.space]))
+        self.actuation_point = {'L':0.5, 'R':0.5}  # the point at which each key transitions between active and not active
         self.click_val = {'L':0.0, 'R':0.0}
         self.click_to_register = {'L':False, 'R':False}
         self.click_held = {'L':False, 'R':False}

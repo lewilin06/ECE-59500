@@ -22,14 +22,32 @@ def linear(x, a=1.0, b=0.0, low=0.0, high=1.0):
 
 # [ATTRIBUTE] noise (generic)
 @dataclass(frozen=True)
-class Noise:
+class Noise:  # used in [self.attributes.action.aim, self.attributes.action.click]; not all settings are supported
     type: str = ["none", "gaussian"][0]
     strength: float = linear(0.0, high=np.inf)
+
+# [ATTRIBUTE] self.attributes.action.aim
+@dataclass(frozen=True)
+class Aim:
+    space: str = ["position", "velocity", "acceleration"][0]  # currently supports space(s) [0], but not space(s) [1, 2]
+    noise: Noise = Noise()  # currently supports noise type(s) [0], but not type(s) [1]
+    # NOTE: ^^ this is noise present in the step() function, *not* noise induced by a stochastic policy
+# [ATTRIBUTE] self.attributes.action.click
+@dataclass(frozen=True)
+class Click:
+    space: str = ["position", "velocity", "acceleration"][0]  # currently supports space(s) [0], but not space(s) [1, 2]
+    noise: Noise = Noise()  # currently supports noise type(s) [0], but not type(s) [1]
+    # NOTE: ^^ this is noise present in the step() function, *not* noise induced by a stochastic policy
+# [ATTRIBUTE] self.attributes.action
+@dataclass(frozen=True)
+class Action:
+    aim: Aim = Aim()
+    click: Click = Click()
 
 # [ATTRIBUTE] self.attributes
 @dataclass(frozen=True)
 class Attributes:
-    action: None = None
+    action: Action = Action()
     observation: None = None
     reward: None = None
     policy: None = None
