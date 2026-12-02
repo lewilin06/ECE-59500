@@ -67,8 +67,6 @@ def run_test(map_paths={}):
 if __name__ == "__main__":
     map_paths = {
         #"osu_beatmaps/example_osu_file.txt":None,
-        "osu_beatmaps/tech/2513884-5544123/beatmap.txt":(
-                "osu_beatmaps/tech/2513884-5544123/7288639966.osr",
-            ),
+        "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
     run_test(map_paths=map_paths)

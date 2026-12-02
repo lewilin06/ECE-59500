@@ -17,35 +17,38 @@ def get_action(env, options=None):
 def get_action_hardcoded(env, options=None):
     # TODO use options for absolute positioning, velocity-based, and force-based actions
 
+    current_pos = env.cursor_pos
+
     # Find the first active unhit object
     target_obj = None
-    for obj in env.hit_objects:
-        if obj["state"] == 0:
-            target_obj = obj
-            break
+    prehit, prerender, end = env.hit_object_splits["prehit"], env.hit_object_splits["prerender"], len(env.hit_objects)
+    if prehit < prerender:
+        upcoming_objects = env.hit_objects[prehit:prerender]  # has a perfect view of all *rendered* upcoming hit objects
+        target_obj = upcoming_objects[0]  # target the next object
 
-    if target_obj is None:
-        # Fallback to center if no objects left
-        return np.array([env.width / 2, env.height / 2, 0.0], dtype=np.float32)
-
-    current_cursor = env.cursor_pos
-    target_pos = np.array([target_obj["x"], target_obj["y"]], dtype=np.float32)
+    if target_obj is None:  # no objects remaining; stay stationary
+        target_pos = current_pos
+        time_diff = 0.0
+        radius = 0.0
+    else:  # aim for the target object's position
+        target_pos = np.array([target_obj["x"], target_obj["y"]], dtype=np.float32)
+        time_diff = env.current_time - target_obj["time"]
+        radius = target_obj["radius"]
 
     # Tracking based on osu! auto mod
-    direction = target_pos - current_cursor
+    direction = target_pos - current_pos
     dist = np.linalg.norm(direction)
-    time_diff = env.current_time - target_obj["time"]
     easing = 2.0
     speed = easing * dist/max(1/60, -time_diff)/60  # Max pixels per step
 
     if dist > speed:
-        next_cursor = current_cursor + (direction / dist) * speed
+        next_pos = current_pos + (direction / dist) * speed
     else:
-        next_cursor = target_pos
+        next_pos = target_pos
 
     # Trigger a click if within time error window and close to the object spatial radius
-    is_in_time_window = abs(time_diff) <= 0.02
-    is_in_spatial_radius = dist <= target_obj["radius"]
+    is_in_time_window = abs(time_diff) <= 0.01  # error window slightly larger than one 60fps frame
+    is_in_spatial_radius = dist <= radius
 
     # Only uses left-click
     click_action = {
@@ -53,7 +56,7 @@ def get_action_hardcoded(env, options=None):
         'R' : 0.0,
     }
 
-    return np.array([next_cursor[0], next_cursor[1], click_action['L'], click_action['R']], dtype=np.float32)
+    return np.array([next_pos[0], next_pos[1], click_action['L'], click_action['R']], dtype=np.float32)
 
 
 def get_action_from_replay(env, replay_event, options=None):

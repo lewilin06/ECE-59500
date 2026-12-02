@@ -15,8 +15,6 @@ from utils.render_utils import draw_circle_alpha
 # TODO:
 #  - [Lincoln] Notelock (see below)
 #  - [Lincoln] Object stacking
-#  - [Lincoln] 2 inputs keys (see below)
-#  - [Anyone] Setup framework for hotswappable attributes
 #  - [Lincoln] Sliders (slider path; tick positions along path; hit mechanics of slider ticks)
 
 
@@ -110,7 +108,8 @@ class OsuEnv(gym.Env):
         self.current_time = 0.0
         self.current_timestep = 0
         self.current_accuracy = 100.0
-        self.hit_objects = []  # TODO [Lincoln] split into prerender, prehit, posthit, and postrender for efficiency
+        self.hit_objects = []
+        self.hit_object_splits = {"prerender":0, "prehit":0, "posthit":0, "postrender":0}  # indices defining splits of the self.hit_objects array
         self.replay = None
 
         self.count_missed = 0
@@ -122,7 +121,7 @@ class OsuEnv(gym.Env):
         # Pygame setup
         self.window = None
         self.clock = None
-        if self.render_mode == "human":
+        if self.render_mode in ("human", "rgb_array"):
             pygame.init()
             pygame.font.init()
             self.font = pygame.font.SysFont("Arial", 18)
@@ -147,7 +146,7 @@ class OsuEnv(gym.Env):
             self.hit_objects, self.map_params = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
             self.approach_time = ar_to_seconds(self.map_params["ar"])
             self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
-        elif options and "beatmap_generation_options" in options:
+        elif options and "beatmap_generation_options" in options:  # assumes *all* options are provided
             gen_options = options["beatmap_generation_options"]
             self.map_params = gen_options["map_params"]
             self.approach_time = ar_to_seconds(self.map_params["ar"])
@@ -159,12 +158,16 @@ class OsuEnv(gym.Env):
             )
         else:
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80) # default map generation
+        self.hit_object_splits = {"prerender": 0, "prehit": 0, "posthit": 0, "postrender": 0}
 
         if options and "replay" in options:
             self.replay = options["replay"]
 
         if self.render_mode == "human":
             self.render()
+        elif self.render_mode == "rgb_array":
+            rgb_frame = self.render()
+            # TODO use to build and save a video file
 
         return self._get_obs(), {}
 
@@ -193,27 +196,31 @@ class OsuEnv(gym.Env):
         else:
             self.current_time += self.dt * self.timewarp
 
-        # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
-        reward = 0.0
-        self.count_missed = 0 # state == 1
-        self.count_300 = 0 # state == 2
-        self.count_100 = 0 # state == 3
-        self.count_50 = 0 # state == 4
-        self.count_total = 0 # state in {1, 2, 3, 4}  (that is: missed, 300, 100, or 50)
-
-        for obj in self.hit_objects:
+        # Update hit object splits
+        # TODO [Lincoln] Find a way to remove this (as it's also done below) without messing up initialization
+        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
+        for obj in self.hit_objects[prerender:end]:
+            if self._is_rendered(obj):
+                prerender += 1
+            else:
+                break
+        for obj in self.hit_objects[prehit:prerender]:
             if obj["state"] != 0:
-                self.count_total += 1
-                if obj["state"] == 1:
-                    self.count_missed += 1
-                if obj["state"] == 2:
-                    self.count_300 += 1
-                elif obj["state"] == 3:
-                    self.count_100 += 1
-                elif obj["state"] == 4:
-                    self.count_50 += 1
-                continue
+                prehit += 1
+            else:
+                break
+        for obj in self.hit_objects[posthit:prehit]:
+            if not self._is_rendered(obj):
+                posthit += 1
+            else:
+                break
+        self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
 
+        # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
+        reward = 0.0  # (not currently used) currently based solely on hit judgments from this timestep. May be adjusted to, for example, take the proximity to next circle into account.
+
+        for obj in self.hit_objects[prehit:prerender]:
+            assert obj["state"] == 0
             time_diff = self.current_time - obj["time"]
 
             # TODO [Lincoln] Notelock (check osu!Lazer github)
@@ -222,6 +229,7 @@ class OsuEnv(gym.Env):
             # [ATTRIBUTE] self.attributes.reward
             if time_diff > self.error_window_50: # MISS: waited too long
                 obj["state"] = 1
+                self.count_missed += 1
                 reward -= 1.0
                 continue
             if abs(time_diff) > self.error_window_50 and click_to_register: # MISS: clicked too early (pseudo notelock)
@@ -229,6 +237,7 @@ class OsuEnv(gym.Env):
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
                 if dist <= obj["radius"]:
                     obj["state"] = 1
+                    self.count_missed += 1
                     reward -= 1.0
                     continue
 
@@ -240,14 +249,37 @@ class OsuEnv(gym.Env):
                 if dist <= obj["radius"]:
                     if abs(time_diff) <= self.error_window_300:
                         obj["state"] = 2
+                        self.count_300 += 1
                         reward += 3.0
                     elif abs(time_diff) <= self.error_window_100:
                         obj["state"] = 3
+                        self.count_100 += 1
                         reward += 1.0
                     else:
                         obj["state"] = 4
+                        self.count_50 += 1
                         reward += 0.5
                     break
+        self.count_total = self.count_300 + self.count_100 + self.count_50 + self.count_missed
+
+        # Update hit object splits
+        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
+        for obj in self.hit_objects[prerender:end]:
+            if self._is_rendered(obj):
+                prerender += 1
+            else:
+                break
+        for obj in self.hit_objects[prehit:prerender]:
+            if obj["state"] != 0:
+                prehit += 1
+            else:
+                break
+        for obj in self.hit_objects[posthit:prehit]:
+            if not self._is_rendered(obj):
+                posthit += 1
+            else:
+                break
+        self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
 
         # Count one click as registered
         for k in list(self.click_to_register.keys()):
@@ -261,11 +293,12 @@ class OsuEnv(gym.Env):
         else:
             self.current_accuracy = 100.0
 
-        terminated = all(obj["state"] != 0 for obj in self.hit_objects) # TODO [Lincoln] tweak object state handling for efficiency
+        terminated = (posthit==end)  # all objects have been hit (or missed) and finished rendering
         truncated = False
 
         if self.render_mode == "human":
             self.render() # Render in real time
+        # TODO [Lincoln] Option to save a video without displaying in real time
 
         self.current_timestep += 1
 
@@ -403,15 +436,9 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
 
         ## Draw hit objects
-        to_render = []
-        num_upcoming = 0
-        for obj in self.hit_objects:
-            if self._is_rendered(obj):
-                to_render.append(obj)
-                if obj["state"] == 0:
-                    num_upcoming += 1
-                if num_upcoming >= self.max_objects:
-                    break
+        posthit, prehit, prerender = self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"]
+        upper = min(prerender, prehit+self.max_objects)
+        to_render = self.hit_objects[posthit:upper]
         to_render.reverse()
 
         for obj in to_render:
@@ -528,7 +555,7 @@ class OsuEnv(gym.Env):
                 return np.transpose(pygame.surfarray.array3d(canvas), (1, 0, 2))
 
             case _:
-                Exception("Unknown render_mode")
+                #Exception("Unknown render_mode")  # likely should just allow no rendering
                 return None
 
 
