@@ -5,6 +5,7 @@ import replay
 from osu_env import OsuEnv
 from policy import get_action_hardcoded, get_action_from_replay
 from replay import get_replay
+from data_analysis import *
 
 
 def run_test(map_paths={}):
@@ -65,7 +66,7 @@ def run_test(map_paths={}):
 
 
 if __name__ == "__main__":
-    map_paths = {
+    map_paths = {  # format: "[MAP_PATH]":[list of REPLAY_PATHs]
         #"osu_beatmaps/example_osu_file.txt":None,
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }

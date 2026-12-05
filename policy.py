@@ -2,6 +2,7 @@
 import numpy as np
 
 from attributes import attributes as attr
+from osu_env import OsuEnv
 
 
 # for defining (possibly parameterized and possibly stochastic) policies that map OBSERVATION -> (distribution of) ACTION(s)
@@ -10,12 +11,12 @@ from attributes import attributes as attr
 # [ATTRIBUTE] self.attributes.action.click.space
 
 
-def get_action(env, options=None):
+def get_action(env:OsuEnv, options=None):
     return None  # may or may not end up using this function which would call one of the particular get_action_[type] functions based on self.attributes.policy
 
 
-def get_action_hardcoded(env, options=None):
-    # TODO use options for absolute positioning, velocity-based, and force-based actions
+def get_action_hardcoded(env:OsuEnv, options=None):
+    # TODO [Lincoln?] use options for absolute positioning, velocity-based, and force-based actions
 
     current_pos = env.cursor_pos
 
@@ -59,7 +60,7 @@ def get_action_hardcoded(env, options=None):
     return np.array([next_pos[0], next_pos[1], click_action['L'], click_action['R']], dtype=np.float32)
 
 
-def get_action_from_replay(env, replay_event, options=None):
+def get_action_from_replay(env:OsuEnv, replay_event, options=None):
     next_cursor = np.array((replay_event['x'], replay_event['y']))
 
     keys = replay_event['keys']

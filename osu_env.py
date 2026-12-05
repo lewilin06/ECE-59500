@@ -104,11 +104,11 @@ class OsuEnv(gym.Env):
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
         self.cursor_trail_fadetime = 0.25
         self.cursor_trail_length = int(100*self.cursor_trail_fadetime)
-        self.cursor_pos_history = deque(maxlen=self.cursor_trail_length)
+        self.cursor_pos_history = []
         self.current_time = 0.0
         self.current_timestep = 0
         self.current_accuracy = 100.0
-        self.hit_objects = []
+        self.hit_objects:list[dict] = []  # each hit object has: "x", "y", "time", "radius", "state"
         self.hit_object_splits = {"prerender":0, "prehit":0, "posthit":0, "postrender":0}  # indices defining splits of the self.hit_objects array
         self.replay = None
 
@@ -293,13 +293,24 @@ class OsuEnv(gym.Env):
         else:
             self.current_accuracy = 100.0
 
+        # Log history information
+        cursor_data = {
+            "x": self.cursor_pos[0],
+            "y": self.cursor_pos[1],
+            "time": self.current_time,
+        }
+        self.cursor_pos_history.append(cursor_data)
+
+        # Check episode termination criteria
         terminated = (posthit==end)  # all objects have been hit (or missed) and finished rendering
         truncated = False
 
+        # Render the new frame
         if self.render_mode == "human":
             self.render() # Render in real time
         # TODO [Lincoln] Option to save a video without displaying in real time
 
+        # Prepare for next step
         self.current_timestep += 1
 
         return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
@@ -472,16 +483,19 @@ class OsuEnv(gym.Env):
                 case _:  # unknown state
                     Exception("Unknown hitobject state")
 
-        ## Draw cursor
-        cursor_center = (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin))
-        for c, t in self.cursor_pos_history:
+        ## Draw cursor trail
+        for h in self.cursor_pos_history[-self.cursor_trail_length:]:
+            c = (int(h["x"]+self.margin), int(h["y"]+self.margin))  # relative to the window, not the playfield
+            t = h["time"]
             dt = self.current_time - t
             if 0 <= dt < self.cursor_trail_fadetime:
                 alpha = 0.6 * (1 - dt/self.cursor_trail_fadetime)**3
                 draw_circle_alpha(canvas, colors["playfield"]["cursor_trail"], c, 5, alpha=alpha)
+
+        ## Draw cursor
+        cursor_center = (int(self.cursor_pos[0]+self.margin), int(self.cursor_pos[1]+self.margin))  # relative to the window, not the playfield
         pygame.draw.circle(canvas, colors["playfield"]["cursor_fill"], cursor_center, 8)
         pygame.draw.circle(canvas, colors["playfield"]["cursor_outline"], cursor_center, 8, 2)
-        self.cursor_pos_history.append((cursor_center, self.current_time))
 
         ## Draw keypress display
         key_list = list(self.click_held.keys())

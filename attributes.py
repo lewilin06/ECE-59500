@@ -10,7 +10,7 @@ from dataclasses import dataclass
 #   - float settings are done with functions that take one input, normalized to [0.0, 1.0] where possible  |  change ONLY the input value, x  |  Ex: linear(0.5, a=255))
 
 # When and how to use attributes:
-#   - attributes are used to change fundamental behavior of our model, either through the environment, policy, or optimization methods
+#   - attributes are used to change fundamental behavior of our model, either through the environment (e.g. spaces, transition function) or agent (e.g. policy, optimization methods)
 #   - note that attributes are hardcoded within this file, and cannot be changed during runtime!  TODO [Lincoln] is that actually true?
 
 
