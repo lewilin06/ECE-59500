@@ -9,7 +9,7 @@ from attributes import attributes as attr
 from convert import load_osu_beatmap, generate_osu_beatmap
 from utils.osu_utils import ar_to_seconds, od_to_hitwindows
 from utils.math_utils import clamp
-from utils.render_utils import draw_circle_alpha
+from utils.render_utils import draw_circle_alpha, is_rendered
 
 
 # TODO:
@@ -22,7 +22,7 @@ from utils.render_utils import draw_circle_alpha
 
 class OsuEnv(gym.Env):
     metadata = {"render_modes": ["human", "rgb_array"]} # may be reworked
-    state_to_hit_type = {0:"UPCOMING", 1:"MISS", 2:"300", 3:"100", 4:"50"} # may be reworked
+    state_to_hit_type = {0:"UPCOMING", 1:"MISS", 2:"300", 3:"100", 4:"50", -1:"PLACEHOLDER/PADDING"} # may be reworked
 
     def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10):
         super().__init__()
@@ -80,6 +80,8 @@ class OsuEnv(gym.Env):
                 ),
         }
         self.action_space = spaces.Tuple((action_space_aim_list[attr.action.aim.space], action_space_click_list[attr.action.click.space]))
+
+        self.keys = ['L', 'R']
         self.actuation_point = {'L':0.5, 'R':0.5}  # the point at which each key transitions between active and not active
         self.click_val = {'L':0.0, 'R':0.0}
         self.click_to_register = {'L':False, 'R':False}
@@ -99,7 +101,6 @@ class OsuEnv(gym.Env):
         self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0}  # default values; generally overwritten
         self.approach_time = ar_to_seconds(self.map_params["ar"])
         self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
-        # TODO [Lincoln] Line 19 in https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs
 
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
         self.cursor_trail_fadetime = 0.25
@@ -184,10 +185,9 @@ class OsuEnv(gym.Env):
         self.cursor_pos[1] = np.clip(target_y, -self.margin, self.height+self.margin)
 
         # [ATTRIBUTE] self.attributes.action.click  (NOTE: I think this should probably stay *roughly* as is. The main difference would be making an action space variable that feeds indirectly into click_val via step(), rather than click_val being from the action space directly)
-        self.click_to_register['L'] = (self.click_val['L'] > 0.5) and not (self.click_held['L'])
-        self.click_to_register['R'] = (self.click_val['R'] > 0.5) and not (self.click_held['R'])
-        self.click_held['L'] = (self.click_val['L'] > 0.5)
-        self.click_held['R'] = (self.click_val['R'] > 0.5)
+        for key in self.keys:
+            self.click_to_register[key] = (self.click_val[key] > 0.5) and not (self.click_held[key])  # positive edge check for self.click_held[key]
+            self.click_held[key] = (self.click_val[key] > 0.5)
         click_to_register = np.array(list(self.click_to_register.values()), dtype=bool).any()
 
         if self.replay:  # replays use slightly different timing update mechanics
@@ -200,7 +200,7 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Find a way to remove this (as it's also done below) without messing up initialization
         postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
         for obj in self.hit_objects[prerender:end]:
-            if self._is_rendered(obj):
+            if is_rendered(obj, env=self):
                 prerender += 1
             else:
                 break
@@ -210,62 +210,106 @@ class OsuEnv(gym.Env):
             else:
                 break
         for obj in self.hit_objects[posthit:prehit]:
-            if not self._is_rendered(obj):
+            if not is_rendered(obj, env=self):
                 posthit += 1
             else:
                 break
         self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
 
-        # [ATTRIBUTE] NOTE: these statistics relate to how osu! judges your performance and scores your gameplay. These, or the object states themselves, may be useful for possible reward functions.
-        reward = 0.0  # (not currently used) currently based solely on hit judgments from this timestep. May be adjusted to, for example, take the proximity to next circle into account.
+        # Start calculating reward for this timestep
+        reward = 0.0  # currently based solely on hit judgment(s) from this timestep. May be adjusted to, for example, take the proximity to next hit object into account.
 
+        # Check for objects whose hit windows have passed
+        # [ATTRIBUTE] self.attributes.reward
         for obj in self.hit_objects[prehit:prerender]:
             assert obj["state"] == 0
             time_diff = self.current_time - obj["time"]
 
-            # TODO [Lincoln] Notelock (check osu!Lazer github)
-
-            # Miss detection
-            # [ATTRIBUTE] self.attributes.reward
-            if time_diff > self.error_window_50: # MISS: waited too long
+            if time_diff > self.error_window_50:  # MISS: waited too long
                 obj["state"] = 1
                 self.count_missed += 1
                 reward -= 1.0
-                continue
-            if abs(time_diff) > self.error_window_50 and click_to_register: # MISS: clicked too early (pseudo notelock)
-                click_to_register = False
-                dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
-                if dist <= obj["radius"]:
-                    obj["state"] = 1
-                    self.count_missed += 1
-                    reward -= 1.0
-                    continue
 
-            # Hit detection
-            # [ATTRIBUTE] self.attributes.reward
-            if abs(time_diff) <= self.error_window_50 and click_to_register:
-                click_to_register = False
+        # If there's a click to register, find the hit object that was clicked (if any), determine the hit event type, and process the hit event
+        # Based on: https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/UI/StartTimeOrderedHitPolicy.cs
+        if click_to_register:
+            for k, obj in enumerate(self.hit_objects[prehit:prerender]):  # NOTE: obj index is prehit+k
+                assert obj["state"] == 0
+                time_diff = self.current_time - obj["time"]
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
+
                 if dist <= obj["radius"]:
-                    if abs(time_diff) <= self.error_window_300:
-                        obj["state"] = 2
-                        self.count_300 += 1
-                        reward += 3.0
-                    elif abs(time_diff) <= self.error_window_100:
-                        obj["state"] = 3
-                        self.count_100 += 1
-                        reward += 1.0
-                    else:
-                        obj["state"] = 4
-                        self.count_50 += 1
-                        reward += 0.5
+                    block_hit_event = False
+                    blocking_obj = None
+                    for o in self.hit_objects[prehit:prehit+k]:
+                        blocking_obj = o  # certain types of hitobjects cannot block future hits, but said types aren't implemented here :)
+                    if blocking_obj:
+                        if (blocking_obj["state"] == 0) and (self.current_time < blocking_obj["time"]):
+                            block_hit_event = True
+
+                    if not block_hit_event:
+                        for obj_notelocked in self.hit_objects[prehit:prehit+k]:  # MISS: notelock
+                            assert obj_notelocked["state"] == 0
+                            obj_notelocked["state"] = 1
+                            self.count_missed += 1
+                            reward -= 1.0
+                        if abs(time_diff) <= self.error_window_300:  # HIT: 300
+                            obj["state"] = 2
+                            self.count_300 += 1
+                            reward += 3.0
+                        elif abs(time_diff) <= self.error_window_100:  # HIT: 100
+                            obj["state"] = 3
+                            self.count_100 += 1
+                            reward += 1.0
+                        else:  # HIT: 50
+                            obj["state"] = 4
+                            self.count_50 += 1
+                            reward += 0.5
+
                     break
+
+            """
+            for obj, k in enumerate(self.hit_objects[prehit:prerender]):  # NOTE: obj index is prehit+k
+                assert obj["state"] == 0
+                time_diff = self.current_time - obj["time"]
+
+                # Miss detection
+                # [ATTRIBUTE] self.attributes.reward
+                if -time_diff > self.error_window_50:  # MISS: clicked too early (pseudo notelock)
+                    click_to_register = False
+                    dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
+                    if dist <= obj["radius"]:
+                        obj["state"] = 1
+                        self.count_missed += 1
+                        reward -= 1.0
+                        continue
+
+                # Hit detection
+                # [ATTRIBUTE] self.attributes.reward
+                if abs(time_diff) <= self.error_window_50 and click_to_register:
+                    click_to_register = False
+                    dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
+                    if dist <= obj["radius"]:
+                        if abs(time_diff) <= self.error_window_300:
+                            obj["state"] = 2
+                            self.count_300 += 1
+                            reward += 3.0
+                        elif abs(time_diff) <= self.error_window_100:
+                            obj["state"] = 3
+                            self.count_100 += 1
+                            reward += 1.0
+                        else:
+                            obj["state"] = 4
+                            self.count_50 += 1
+                            reward += 0.5
+                        break
+            """
         self.count_total = self.count_300 + self.count_100 + self.count_50 + self.count_missed
 
         # Update hit object splits
         postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
         for obj in self.hit_objects[prerender:end]:
-            if self._is_rendered(obj):
+            if is_rendered(obj, env=self):
                 prerender += 1
             else:
                 break
@@ -275,7 +319,7 @@ class OsuEnv(gym.Env):
             else:
                 break
         for obj in self.hit_objects[posthit:prehit]:
-            if not self._is_rendered(obj):
+            if not is_rendered(obj, env=self):
                 posthit += 1
             else:
                 break
@@ -309,6 +353,7 @@ class OsuEnv(gym.Env):
         if self.render_mode == "human":
             self.render() # Render in real time
         # TODO [Lincoln] Option to save a video without displaying in real time
+        # TODO [Lincoln] Option to save a replay (self.cursor_pos_history, adapted to include key states)
 
         # Prepare for next step
         self.current_timestep += 1
@@ -320,16 +365,18 @@ class OsuEnv(gym.Env):
     def _get_obs(self):
         upcoming = []
         for obj in self.hit_objects:
-            if obj["state"] == 0 and self._is_rendered(obj):
-                # [ATTRIBUTE] NOTE: Possibly by altering the return values of _is_rendered(), this may include additional information about the objects, such as how much of the object is obstructed by earlier objects with state 0
+            if obj["state"] == 0 and is_rendered(obj, env=self):
                 upcoming.append(obj)
                 if len(upcoming) >= self.max_objects:
                     break
 
         # Pad with dummy data if fewer than max_objects remain
-        # [ATTRIBUTE] NOTE: There may be other methods of padding, possibly involving clearly distinct padding values (e.g. state = -1)
         while len(upcoming) < self.max_objects:
-            upcoming.append({"x": 0.0, "y": 0.0, "time": 999.0, "radius": 0.0, "state": 0})
+            if len(upcoming) > 0:
+                pad_object_time = upcoming[-1]["time"] + self.approach_time + len(upcoming)  # certainly beyond the render window, and ensures strictly increasing object times in the array
+            else:
+                pad_object_time = self.current_time + self.approach_time + 1.0
+            upcoming.append({"x": self.width/2, "y": self.height/2, "time": pad_object_time, "radius": 0.0, "state": -1})  # using state -1 as the distinct padding state
 
         obs_list = []
         # [ATTRIBUTE] NOTE: Can apply Gaussian noise to obj x and y here. May be applicable to time_delta as well, though I suspect there may be some complications with self-consistency across nearby timesteps.
@@ -346,10 +393,6 @@ class OsuEnv(gym.Env):
 
 
     # [ATTRIBUTE] self.attributes.observation (for all of these rendering statistics)
-    def _is_rendered(self, obj):
-        # TODO [Lincoln] Implement a better lower bound..
-        return - (0.15 + self.error_window_50) < obj["time"] - self.current_time < self.approach_time
-
     def _get_opacity(self, obj):
         # TODO [Lincoln] Implement +HD (self.mods["hd"]) support for opacity calculation
         time_to_hit = obj["time"] - self.current_time
@@ -480,6 +523,9 @@ class OsuEnv(gym.Env):
                     color = colors["hit_objects"][hit_type]
                     draw_circle_alpha(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, width=4, alpha=alpha)
 
+                case -1:  # padding/placeholder object
+                    pass
+
                 case _:  # unknown state
                     Exception("Unknown hitobject state")
 
@@ -504,8 +550,8 @@ class OsuEnv(gym.Env):
         c = ((self.width/2 + self.margin) - (len(key_list)*d/2 - s/2), (self.margin/2) - (s/2))  # centering
         for key in key_list:
             if self.click_held[key]:
-                o = None  # offset
-                a = (None, None)  # adjustment
+                o = None  # offset (in the list of key displays)
+                a = (None, None)  # adjustment (horizontal and vertical position, font size-independent)
                 match key:
                     case 'L':
                         o = 0

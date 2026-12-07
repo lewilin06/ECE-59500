@@ -18,3 +18,8 @@ def draw_circle_alpha(target_surf, color, center, radius, width=0, alpha=1.0):
 
     # Blit onto the main screen
     target_surf.blit(temp_surf, (int(center[0] - r), int(center[1] - r)))
+
+def is_rendered(obj, env):
+    in_window = (obj["time"] - env.current_time < env.approach_time)
+    is_upcoming = (obj["state"] == 0)
+    return in_window and is_upcoming

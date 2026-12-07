@@ -23,6 +23,7 @@ def linear(x, a=1.0, b=0.0, low=0.0, high=1.0):
 # [ATTRIBUTE] noise (generic)
 @dataclass(frozen=True)
 class Noise:  # used in [self.attributes.action.aim, self.attributes.action.click]; not all settings are supported
+    # TODO NOTE [Lincoln] attribute for something like "limited focus" that increases noise to all action types when using focus (e.g. difficult reading makes aim and tapping less precise, even if they can read it perfectly fine)
     type: str = ["none", "gaussian"][0]
     strength: float = linear(0.0, high=np.inf)
 
