@@ -220,11 +220,11 @@ class OsuEnv(gym.Env):
         reward = 0.0  # currently based solely on hit judgment(s) from this timestep. May be adjusted to, for example, take the proximity to next hit object into account.
 
         # Check for objects whose hit windows have passed
-        # [ATTRIBUTE] self.attributes.reward
         for obj in self.hit_objects[prehit:prerender]:
             assert obj["state"] == 0
             time_diff = self.current_time - obj["time"]
 
+            # [ATTRIBUTE] self.attributes.reward
             if time_diff > self.error_window_50:  # MISS: waited too long
                 obj["state"] = 1
                 self.count_missed += 1
@@ -247,6 +247,7 @@ class OsuEnv(gym.Env):
                         if (blocking_obj["state"] == 0) and (self.current_time < blocking_obj["time"]):
                             block_hit_event = True
 
+                    # [ATTRIBUTE] self.attributes.reward
                     if not block_hit_event:
                         for obj_notelocked in self.hit_objects[prehit:prehit+k]:  # MISS: notelock
                             assert obj_notelocked["state"] == 0
@@ -265,45 +266,8 @@ class OsuEnv(gym.Env):
                             obj["state"] = 4
                             self.count_50 += 1
                             reward += 0.5
-
                     break
 
-            """
-            for obj, k in enumerate(self.hit_objects[prehit:prerender]):  # NOTE: obj index is prehit+k
-                assert obj["state"] == 0
-                time_diff = self.current_time - obj["time"]
-
-                # Miss detection
-                # [ATTRIBUTE] self.attributes.reward
-                if -time_diff > self.error_window_50:  # MISS: clicked too early (pseudo notelock)
-                    click_to_register = False
-                    dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
-                    if dist <= obj["radius"]:
-                        obj["state"] = 1
-                        self.count_missed += 1
-                        reward -= 1.0
-                        continue
-
-                # Hit detection
-                # [ATTRIBUTE] self.attributes.reward
-                if abs(time_diff) <= self.error_window_50 and click_to_register:
-                    click_to_register = False
-                    dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
-                    if dist <= obj["radius"]:
-                        if abs(time_diff) <= self.error_window_300:
-                            obj["state"] = 2
-                            self.count_300 += 1
-                            reward += 3.0
-                        elif abs(time_diff) <= self.error_window_100:
-                            obj["state"] = 3
-                            self.count_100 += 1
-                            reward += 1.0
-                        else:
-                            obj["state"] = 4
-                            self.count_50 += 1
-                            reward += 0.5
-                        break
-            """
         self.count_total = self.count_300 + self.count_100 + self.count_50 + self.count_missed
 
         # Update hit object splits
