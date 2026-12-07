@@ -100,6 +100,7 @@ class OsuEnv(gym.Env):
 
         self.map_params = {"hp":5.0, "cs":4.0, "od":8.0, "ar":8.0}  # default values; generally overwritten
         self.approach_time = ar_to_seconds(self.map_params["ar"])
+        self.judgement_visibility_time = 0.5
         self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
 
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
@@ -118,6 +119,8 @@ class OsuEnv(gym.Env):
         self.count_100 = 0
         self.count_50 = 0
         self.count_total = 0
+
+        # [ATTRIBUTE] self.attributes.reward
 
         # Pygame setup
         self.window = None
@@ -216,19 +219,19 @@ class OsuEnv(gym.Env):
                 break
         self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
 
-        # Start calculating reward for this timestep
-        reward = 0.0  # currently based solely on hit judgment(s) from this timestep. May be adjusted to, for example, take the proximity to next hit object into account.
+        # Track newly updated object states to later use in the reward
+        hit_results = []
 
         # Check for objects whose hit windows have passed
         for obj in self.hit_objects[prehit:prerender]:
             assert obj["state"] == 0
             time_diff = self.current_time - obj["time"]
 
-            # [ATTRIBUTE] self.attributes.reward
             if time_diff > self.error_window_50:  # MISS: waited too long
                 obj["state"] = 1
+                obj["time_hit"] = self.current_time
+                hit_results.append(obj["state"])
                 self.count_missed += 1
-                reward -= 1.0
 
         # If there's a click to register, find the hit object that was clicked (if any), determine the hit event type, and process the hit event
         # Based on: https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/UI/StartTimeOrderedHitPolicy.cs
@@ -247,25 +250,24 @@ class OsuEnv(gym.Env):
                         if (blocking_obj["state"] == 0) and (self.current_time < blocking_obj["time"]):
                             block_hit_event = True
 
-                    # [ATTRIBUTE] self.attributes.reward
                     if not block_hit_event:
                         for obj_notelocked in self.hit_objects[prehit:prehit+k]:  # MISS: notelock
                             assert obj_notelocked["state"] == 0
                             obj_notelocked["state"] = 1
+                            obj_notelocked["time_hit"] = self.current_time
+                            hit_results.append(obj_notelocked["state"])
                             self.count_missed += 1
-                            reward -= 1.0
                         if abs(time_diff) <= self.error_window_300:  # HIT: 300
                             obj["state"] = 2
                             self.count_300 += 1
-                            reward += 3.0
                         elif abs(time_diff) <= self.error_window_100:  # HIT: 100
                             obj["state"] = 3
                             self.count_100 += 1
-                            reward += 1.0
                         else:  # HIT: 50
                             obj["state"] = 4
                             self.count_50 += 1
-                            reward += 0.5
+                        obj["time_hit"] = self.current_time
+                        hit_results.append(obj["state"])
                     break
 
         self.count_total = self.count_300 + self.count_100 + self.count_50 + self.count_missed
@@ -308,6 +310,9 @@ class OsuEnv(gym.Env):
             "time": self.current_time,
         }
         self.cursor_pos_history.append(cursor_data)
+
+        # Build the reward for this timestep
+        reward = self._get_reward(hit_results)
 
         # Check episode termination criteria
         terminated = (posthit==end)  # all objects have been hit (or missed) and finished rendering
@@ -411,6 +416,55 @@ class OsuEnv(gym.Env):
         return visibility
 
 
+    def _get_reward(self, hit_results):
+        parameters = {  # NOTE: weights are not necessarily representative of the true relative weight each factor is given in the final reward value
+            "hit_results_weight": 1.0,
+            "hit_results_values": [None, -5.0, +1.0, 0.0, -2.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
+            "distance_weight": 0.2,
+            "distance_time_dependence": 10.0,
+            "extra_click_weight": 0.0,
+        }
+        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
+
+        ## -> Hit Results
+        reward_hit_results = 0.0
+        for hit_result in hit_results:
+            assert hit_result in (1, 2, 3, 4)
+            reward_hit_results += parameters["hit_results_values"][hit_result]
+
+        ## -> Proximity
+        penalty_distance = 0.0
+        prev_obj, next_obj = None, None
+        for k, obj in enumerate(self.hit_objects[posthit:prerender]):
+            if obj["time"] > self.current_time:
+                if k >= 1:
+                    prev_obj = self.hit_objects[k-1]
+                next_obj = obj
+                break
+        if next_obj:
+            # Distance:
+            scale = 0.1 * (self.width+self.height)/2
+            normalized_dist = max(0.0, np.linalg.norm(self.cursor_pos - np.array([next_obj["x"], next_obj["y"]])) - next_obj["radius"]) / scale
+            # Time:
+            next_time = next_obj["time"]
+            prev_time = (next_obj["time"] - self.approach_time) if (prev_obj is None) else (prev_obj["time"])
+            normalized_time_diff = (next_time - self.current_time) / (next_time - prev_time)
+            assert 0.0 <= normalized_time_diff <= 1.0
+            # Penalty calculation:
+            time_dependence = parameters["distance_time_dependence"]
+            penalty_distance += normalized_dist / (1.0 + time_dependence*normalized_time_diff)**2
+        penalty_distance *= self.dt
+
+        ## -> Extra Click Penalty
+        penalty_extra_click = 0.0  # not yet implemented...
+
+        reward = parameters["hit_results_weight"]*reward_hit_results - parameters["distance_weight"]*penalty_distance - parameters["extra_click_weight"]*penalty_extra_click
+        return reward
+
+
+
+
+
 
     def render(self):
         if self.render_mode is None:
@@ -443,6 +497,8 @@ class OsuEnv(gym.Env):
                 "miss"              : (190, 50, 50), # red
             },
         }
+
+        render_300s = True  # NOTE: Change to false if hit judgments clutter the playfield too much
 
 
         canvas = pygame.Surface((self.width+2*self.margin, self.height+2*self.margin))
@@ -481,11 +537,12 @@ class OsuEnv(gym.Env):
                     draw_circle_alpha(canvas, colors["hit_objects"]["miss"], (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6, alpha=alpha)
 
                 case state if obj["state"] in {2, 3, 4}:  # hit
-                    dt = self.current_time - obj["time"]
-                    alpha = 1.0 * min(1, ((1 - dt/(0.15+self.error_window_50))/0.4)**3)
-                    hit_type = f"hit_{OsuEnv.state_to_hit_type[state]}"
-                    color = colors["hit_objects"][hit_type]
-                    draw_circle_alpha(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, width=4, alpha=alpha)
+                    if not (state == 2 and not render_300s):
+                        dt = self.current_time - obj["time_hit"]
+                        alpha = 1.0 * min(1, ((1 - dt/self.judgement_visibility_time)/0.4)**3)
+                        hit_type = f"hit_{OsuEnv.state_to_hit_type[state]}"
+                        color = colors["hit_objects"][hit_type]
+                        draw_circle_alpha(canvas, color, (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 8, width=4, alpha=alpha)
 
                 case -1:  # padding/placeholder object
                     pass

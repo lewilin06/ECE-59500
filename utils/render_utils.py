@@ -21,5 +21,6 @@ def draw_circle_alpha(target_surf, color, center, radius, width=0, alpha=1.0):
 
 def is_rendered(obj, env):
     in_window = (obj["time"] - env.current_time < env.approach_time)
-    is_upcoming = (obj["state"] == 0)
-    return in_window and is_upcoming
+    assert (obj["time_hit"] is None) == (obj["state"] == 0)
+    is_recent = (obj["time_hit"] is None) or (env.current_time - obj["time_hit"] < env.judgement_visibility_time)
+    return in_window and is_recent

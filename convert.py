@@ -4,12 +4,9 @@ import numpy as np
 from utils.math_utils import shift_point_radial
 from utils.osu_utils import cs_to_radius
 
-# Access text file
-# Read text
-# Separate [Difficulty] & [TimingPoints] & [HitObjects]
-# Set parameters via [Difficulty]
-# Ignore [TimingPoints] for now? Seems hard :<
-# Parse [HitObjects] line-by-line and iterate to build state space
+def build_map_dataset():
+    pass  # TODO grab paths from get_beatmap_paths() -> build a list with a mix of sampled paths and randomly generated beatmaps
+
 
 def load_osu_beatmap(file_path, target_width=512, target_height=384):
     """
@@ -87,6 +84,7 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
                         "x": float(scaled_x),
                         "y": float(scaled_y),
                         "time": float(time_sec),
+                        "time_hit": None,
                         "radius": float(radius),
                         "state": 0  # 0 = unhit, 1 = hit successfully, 2 = missed
                     })
@@ -94,6 +92,9 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
     # Ensure objects are strictly sorted chronologically by time
     hit_objects.sort(key=lambda obj: obj["time"])
     return hit_objects, {"hp":hp, "cs":cs, "od":od, "ar":ar}
+
+def get_beatmap_paths():
+    pass  # TODO go through the osu_beatmaps folder and build a properly formatted dictionary of [map file path] -> [list of replay paths]
 
 
 def generate_osu_beatmap(width=512, height=384, notes=65, bpm=120, t_init=1.0, stream_scale=0.7, jump_scale=0.7, cs=None, radius=None):
@@ -156,7 +157,23 @@ def generate_osu_beatmap(width=512, height=384, notes=65, bpm=120, t_init=1.0, s
             "x": x,
             "y": y,
             "time": time,
+            "time_hit": None,
             "radius": radius,
             "state": 0
         })
     return hit_objects
+
+def get_default_generation_options(episode, num_episodes):
+    diff = (episode + 1) / (num_episodes + 1) if num_episodes > 1 else 0.5
+    cs = np.random.uniform(2.0 * diff + 2.5, 1.2 * diff + 4.0)
+    ar = np.random.uniform(2.0 * diff + 7.5, 1.5 * diff + 8.5)
+    od = np.random.uniform(2.0 * diff + 7.0, 1.5 * diff + 8.5)
+    hp = np.random.uniform(2.0 * diff + 2.5, 2.5 * diff + 3.5)
+    beatmap_generation_options = {
+        "notes": 33 + 8 * int(8 * diff),
+        "bpm": np.random.uniform(120 * diff + 30, 180 * diff + 45),
+        "map_params": {"hp": hp, "cs": cs, "od": od, "ar": ar},
+        "jump_scale": np.random.uniform(0.3 * diff + 0.4, 0.5 * diff + 0.5),
+        "stream_scale": np.random.uniform(0.4 * diff + 0.05, 1.0 * diff ** 2 + 0.5 * diff + 0.2),
+    }
+    return beatmap_generation_options

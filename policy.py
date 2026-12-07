@@ -11,7 +11,7 @@ from osu_env import OsuEnv
 # [ATTRIBUTE] self.attributes.action.click.space
 
 
-def get_action(env:OsuEnv, options=None):
+def get_action(observation, options=None):
     return None  # may or may not end up using this function which would call one of the particular get_action_[type] functions based on self.attributes.policy
 
 
