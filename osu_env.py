@@ -123,7 +123,7 @@ class OsuEnv(gym.Env):
         self.current_timestep = 0
         self.current_accuracy = 100.0
         self.hit_objects:list[dict] = []  # each hit object has: "x", "y", "time", "radius", "state"
-        self.hit_object_splits = {"prerender":0, "prehit":0, "posthit":0, "postrender":0}  # indices defining splits of the self.hit_objects array
+        self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": None}  # indices defining splits of the self.hit_objects array
         self.replay = None
 
         self.count_missed = 0
@@ -175,7 +175,7 @@ class OsuEnv(gym.Env):
             )
         else:
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80) # default map generation
-        self.hit_object_splits = {"prerender": 0, "prehit": 0, "posthit": 0, "postrender": 0}
+        self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": len(self.hit_objects)}
 
         if options and "replay" in options:
             self.replay = options["replay"]
@@ -363,7 +363,7 @@ class OsuEnv(gym.Env):
     def _get_target(self, offset=0, split="prehit", check_visible=True):
         # Get the next upcoming object, plus an offset if provided
         assert split in self.hit_object_splits
-        index = self.hit_object_splits["prehit"] + offset
+        index = self.hit_object_splits[split] + offset
         if index < 0 or index >= len(self.hit_objects):  # an object with this index does not exist (index out of bounds)
             return None
         obj = self.hit_objects[index]
@@ -374,7 +374,7 @@ class OsuEnv(gym.Env):
     def _get_split(self, start:str, end:str, start_offset:int=0, end_offset:int=0):
         # Get the next upcoming object, plus an offset if provided
         for split in (start, end):
-            assert split in self.hit_object_splits or split=="end"
+            assert split in self.hit_object_splits
         start_index = self.hit_object_splits[start] + start_offset
         end_index = self.hit_object_splits[end] + end_offset
         for index in (start_index, end_index):
@@ -582,9 +582,7 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
 
         ## Draw hit objects
-        posthit, prehit, prerender = self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"]
-        upper = min(prerender, prehit+self.max_objects)
-        to_render = self.hit_objects[posthit:upper]
+        to_render = self._get_split(start="posthit", end="prerender")
         to_render.reverse()
 
         for obj in to_render:
