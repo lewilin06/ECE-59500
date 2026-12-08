@@ -218,6 +218,25 @@ class OsuEnv(gym.Env):
         self.cursor_pos = self.cursor_pos.astype(np.float32)
         self.cursor_velocity = self.cursor_velocity.astype(np.float32)
 
+    def _update_hit_object_splits(self):
+        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
+        for obj in self.hit_objects[prehit:prerender]:  # NOTE: MAY FAIL if more than self.max_objects hitobjects had their states updated in the current timestep (this is only possible if self.max_objects-1 notes share the same start time)
+            if obj["state"] != 0:
+                prehit += 1
+            else:
+                break
+        for obj in self.hit_objects[prerender:end]:  # NOTE: must follow the update to prehit due to is_rendered() depending on prehit
+            if is_rendered(obj, env=self):
+                prerender += 1
+            else:
+                break
+        for obj in self.hit_objects[posthit:prehit]:
+            if not is_rendered(obj, env=self):
+                posthit += 1
+            else:
+                break
+        self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
+
     
     # [ATTRIBUTE] self.attributes.action
     # [ATTRIBUTE] self.attributes.observation
@@ -244,29 +263,14 @@ class OsuEnv(gym.Env):
 
         # Update hit object splits
         # TODO [Lincoln] Find a way to remove this (as it's also done below) without messing up initialization
-        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
-        for obj in self.hit_objects[prerender:end]:
-            if is_rendered(obj, env=self):
-                prerender += 1
-            else:
-                break
-        for obj in self.hit_objects[prehit:prerender]:
-            if obj["state"] != 0:
-                prehit += 1
-            else:
-                break
-        for obj in self.hit_objects[posthit:prehit]:
-            if not is_rendered(obj, env=self):
-                posthit += 1
-            else:
-                break
-        self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
+        if self.current_time <= self.approach_time:
+            self._update_hit_object_splits()
 
         # Track newly updated object states to later use in the reward
         hit_results = []
 
         # Check for objects whose hit windows have passed
-        for obj in self.hit_objects[prehit:prerender]:
+        for obj in self._get_split(start="prehit", end="prerender"):
             assert obj["state"] == 0
             time_diff = self.current_time - obj["time"]
 
@@ -279,22 +283,22 @@ class OsuEnv(gym.Env):
         # If there's a click to register, find the hit object that was clicked (if any), determine the hit event type, and process the hit event
         # Based on: https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/UI/StartTimeOrderedHitPolicy.cs
         if click_to_register:
-            for k, obj in enumerate(self.hit_objects[prehit:prerender]):  # NOTE: obj index is prehit+k
+            for k, obj in enumerate(self._get_split(start="prehit", end="prerender")):  # NOTE: obj index is prehit+k
                 assert obj["state"] == 0
                 time_diff = self.current_time - obj["time"]
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
 
                 if dist <= obj["radius"]:
                     block_hit_event = False
-                    blocking_obj = None
-                    for o in self.hit_objects[prehit:prehit+k]:
-                        blocking_obj = o  # certain types of hitobjects cannot block future hits, but said types aren't implemented here :)
-                    if blocking_obj:
-                        if (blocking_obj["state"] == 0) and (self.current_time < blocking_obj["time"]):
+                    obj_blocking = None
+                    for obj_blocking_contender in self._get_split(start="prehit", end="prehit", end_offset=k):
+                        obj_blocking = obj_blocking_contender  # certain types of hitobjects cannot block future hits, but said types aren't implemented here :)
+                    if obj_blocking:
+                        if (obj_blocking["state"] == 0) and (self.current_time < obj_blocking["time"]):
                             block_hit_event = True
 
                     if not block_hit_event:
-                        for obj_notelocked in self.hit_objects[prehit:prehit+k]:  # MISS: notelock
+                        for obj_notelocked in self._get_split(start="prehit", end="prehit", end_offset=k):  # MISS: notelock
                             assert obj_notelocked["state"] == 0
                             obj_notelocked["state"] = 1
                             obj_notelocked["time_hit"] = self.current_time
@@ -316,23 +320,7 @@ class OsuEnv(gym.Env):
         self.count_total = self.count_300 + self.count_100 + self.count_50 + self.count_missed
 
         # Update hit object splits
-        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
-        for obj in self.hit_objects[prerender:end]:
-            if is_rendered(obj, env=self):
-                prerender += 1
-            else:
-                break
-        for obj in self.hit_objects[prehit:prerender]:
-            if obj["state"] != 0:
-                prehit += 1
-            else:
-                break
-        for obj in self.hit_objects[posthit:prehit]:
-            if not is_rendered(obj, env=self):
-                posthit += 1
-            else:
-                break
-        self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"] = postrender, posthit, prehit, prerender
+        self._update_hit_object_splits()
 
         # Count one click as registered
         for k in list(self.click_to_register.keys()):
@@ -358,7 +346,7 @@ class OsuEnv(gym.Env):
         reward = self._get_reward(hit_results)
 
         # Check episode termination criteria
-        terminated = (posthit==end)  # all objects have been hit (or missed) and finished rendering
+        terminated = (self.hit_object_splits["posthit"]==len(self.hit_objects))  # all objects have been hit (or missed) and finished rendering
         truncated = False
 
         # Render the new frame
@@ -372,12 +360,26 @@ class OsuEnv(gym.Env):
 
         return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
-    def _get_target(self):
-        # Find the next upcoming object
-        for obj in self.hit_objects:
-            if obj["state"] == 0 and is_rendered(obj, env=self):
-                return obj
-        return None
+    def _get_target(self, offset=0, split="prehit", check_visible=True):
+        # Get the next upcoming object, plus an offset if provided
+        assert split in self.hit_object_splits
+        index = self.hit_object_splits["prehit"] + offset
+        if index < 0 or index >= len(self.hit_objects):  # an object with this index does not exist (index out of bounds)
+            return None
+        obj = self.hit_objects[index]
+        if check_visible and not is_rendered(obj, env=self):  # the object is not visible in the current playfield
+            return None
+        return self.hit_objects[index]
+
+    def _get_split(self, start:str, end:str, start_offset:int=0, end_offset:int=0):
+        # Get the next upcoming object, plus an offset if provided
+        for split in (start, end):
+            assert split in self.hit_object_splits or split=="end"
+        start_index = self.hit_object_splits[start] + start_offset
+        end_index = self.hit_object_splits[end] + end_offset
+        for index in (start_index, end_index):
+            assert 0 <= index < len(self.hit_objects)
+        return self.hit_objects[start_index:end_index]
 
     def _get_motor_obs(self):
         target = self._get_target()
@@ -495,7 +497,6 @@ class OsuEnv(gym.Env):
             "distance_time_dependence": 10.0,
             "extra_click_weight": 0.0,
         }
-        postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
 
         ## -> Hit Results
         reward_hit_results = 0.0
@@ -506,7 +507,7 @@ class OsuEnv(gym.Env):
         ## -> Proximity
         penalty_distance = 0.0
         prev_obj, next_obj = None, None
-        for k, obj in enumerate(self.hit_objects[posthit:prerender]):
+        for k, obj in enumerate(self._get_split(start="posthit", end="prerender")):
             if obj["time"] > self.current_time:
                 if k >= 1:
                     prev_obj = self.hit_objects[k-1]
