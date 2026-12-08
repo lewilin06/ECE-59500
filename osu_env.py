@@ -24,13 +24,17 @@ class OsuEnv(gym.Env):
     metadata = {"render_modes": ["human", "rgb_array"]} # may be reworked
     state_to_hit_type = {0:"UPCOMING", 1:"MISS", 2:"300", 3:"100", 4:"50", -1:"PLACEHOLDER/PADDING"} # may be reworked
 
-    def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10):
+    def __init__(self, render_mode=None, width=512, height=384, margin=92, max_objects=10, a_max=50000, v_max=5000, sigma_m=0.05):
         super().__init__()
 
         self.width = width
         self.height = height
         self.margin = margin
         self.max_objects = max_objects
+        #from zain
+        self.a_max = a_max
+        self.v_max = v_max
+        self.sigma_m = sigma_m
 
         # [ATTRIBUTE] self.attributes.action  NOTE: Although the agent is allowed to *attempt* unbounded velocity and acceleration, the step() function should ensure realistic movement. Further, the action noise may scale with attempted action rather than true movement, such that attempted extreme movements will be highly imprecise.
         action_space_click_list = {
@@ -73,13 +77,16 @@ class OsuEnv(gym.Env):
                 ),
             "acceleration":  # [d^2[cursor_x]/dt^2, d^2[cursor_y]/dt^2]
                 spaces.Box(
-                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
-                    high=np.array([np.inf, np.inf], dtype=np.float32),
+                    low=-1,
+                    high=1,
                     shape=(2,),
                     dtype=np.float32
                 ),
         }
-        self.action_space = spaces.Tuple((action_space_aim_list[attr.action.aim.space], action_space_click_list[attr.action.click.space]))
+        if attr.action.aim.space == "acceleration":
+            self.action_space = action_space_aim_list["acceleration"]
+        else:
+            self.action_space = spaces.Tuple((action_space_aim_list[attr.action.aim.space], action_space_click_list[attr.action.click.space]))
 
         self.keys = ['L', 'R']
         self.actuation_point = {'L':0.5, 'R':0.5}  # the point at which each key transitions between active and not active
@@ -89,7 +96,11 @@ class OsuEnv(gym.Env):
 
         # Tentative observation space: [upcoming objects ... cursor state ... time]
         # [ATTRIBUTE] self.attributes.observation
-        obs_dim = self.max_objects * 5 + 3
+        if attr.action.aim.space == "acceleration":
+            obs_dim = 6
+        else:
+            obs_dim = self.max_objects*5 + 3
+    
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
         )
@@ -104,6 +115,7 @@ class OsuEnv(gym.Env):
         self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
 
         self.cursor_pos = np.zeros(2, dtype=np.float32) # [ATTRIBUTE] NOTE: all action spaces should result in updates to self.cursor_pos in step(). However, they may need to track additional state/observation variables like momentum in order to perform these updates.
+        self.cursor_velocity = np.zeros(2, dtype=np.float32) #Added from zain
         self.cursor_trail_fadetime = 0.25
         self.cursor_trail_length = int(100*self.cursor_trail_fadetime)
         self.cursor_pos_history = []
@@ -137,6 +149,7 @@ class OsuEnv(gym.Env):
         self.current_time = 0.0
         self.current_timestep = 0
         self.cursor_pos = np.array([self.width/2, self.height/2], dtype=np.float32)
+        self.cursor_velocity = np.zeros(2, dtype=np.float32) #Added from zain
         self.click_val['L'], self.click_val['R'] = (0.0, 0.0)
 
         self.count_missed = 0
@@ -175,7 +188,37 @@ class OsuEnv(gym.Env):
 
         return self._get_obs(), {}
 
+    #this will clip the vector to a maximum norm, which will limit acceleration or velocity
+    def clip_norm(self, vector, max_norm):
+        norm = np.linalg.norm(vector)
+        if norm > max_norm:
+            return vector * (max_norm / norm)
+        return vector
 
+    def update_cursor_state(self, action):
+        #receive informalized policy action output
+        u = np.asarray(action, dtype=np.float32)
+
+        #calculate intended acceleration
+        intended_acceleration = self.a_max * self.clip_norm(u, 1.0)  # scale to a_max
+
+        #add motor noise
+        motor_noise = self.np_random.normal(0, self.sigma_m * np.linalg.norm(intended_acceleration), size=2)
+        actual_acceleration = self.clip_norm(intended_acceleration + motor_noise, self.a_max)
+
+        #update velocity and position
+        dt = self.dt * self.timewarp
+        self.cursor_velocity = self.clip_norm(self.cursor_velocity + actual_acceleration * dt, self.v_max)  # update velocity with acceleration and clip to v_max
+
+        next_pos = (self.cursor_pos + self.cursor_velocity * dt)
+        self.cursor_pos = np.clip(next_pos, [-self.margin, -self.margin], [self.width+self.margin, self.height+self.margin])  # update position and clip to playfield bounds
+
+        self.cursor_velocity[next_pos != self.cursor_pos] = 0.0  # if the cursor hits the boundary, set velocity to zero in that direction
+
+        self.cursor_pos = self.cursor_pos.astype(np.float32)
+        self.cursor_velocity = self.cursor_velocity.astype(np.float32)
+
+    
     # [ATTRIBUTE] self.attributes.action
     # [ATTRIBUTE] self.attributes.observation
     # [ATTRIBUTE] self.attributes.reward
@@ -329,9 +372,37 @@ class OsuEnv(gym.Env):
 
         return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
+    def _get_target(self):
+        # Find the next upcoming object
+        for obj in self.hit_objects:
+            if obj["state"] == 0 and is_rendered(obj, env=self):
+                return obj
+        return None
+
+    def _get_motor_obs(self):
+        target = self._get_target()
+
+        if target is None:
+            dx = 0.0
+            dy = 0.0
+            time_remaining = 0.0
+            radius = 0.0
+        else:
+            dx = target["x"] - self.cursor_pos[0]
+            dy = target["y"] - self.cursor_pos[1]
+            time_remaining = target["time"] - self.current_time
+            radius = target["radius"]
+
+        v_x = self.cursor_velocity[0]
+        v_y = self.cursor_velocity[1]
+
+        return np.array([dx/self.width, dy/self.height, v_x/self.v_max, v_y/self.v_max, time_remaining, radius/self.width], dtype=np.float32)
 
     # [ATTRIBUTE] self.attributes.observation
     def _get_obs(self):
+        if attr.action.aim.space == "acceleration":
+            return self._get_motor_obs()
+
         upcoming = []
         for obj in self.hit_objects:
             if obj["state"] == 0 and is_rendered(obj, env=self):
