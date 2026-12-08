@@ -36,6 +36,7 @@ class Aim:
 # [ATTRIBUTE] self.attributes.action.click
 @dataclass(frozen=True)
 class Click:
+    automated: bool = ["auto_click"][0]  # policies that handle click actions are not yet supported...
     space: str = ["position", "velocity", "acceleration"][0]  # currently supports space(s) [0], but not space(s) [1, 2]
     noise: Noise = Noise()  # currently supports noise type(s) [0], but not type(s) [1]
     # NOTE: ^^ this is noise present in the step() function, *not* noise induced by a stochastic policy

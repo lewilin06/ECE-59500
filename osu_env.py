@@ -195,28 +195,70 @@ class OsuEnv(gym.Env):
             return vector * (max_norm / norm)
         return vector
 
-    def update_cursor_state(self, action):
-        #receive informalized policy action output
-        u = np.asarray(action, dtype=np.float32)
+    def _update_agent_state(self, action):
+        if self.replay:
+            # get info from the replay event
+            cursor_pos_x, cursor_pos_y, click_val_L, click_val_R = action
 
-        #calculate intended acceleration
-        intended_acceleration = self.a_max * self.clip_norm(u, 1.0)  # scale to a_max
+            # set environment values accordingly
+            next_pos = np.array([cursor_pos_x, cursor_pos_y])
+            self.cursor_pos = np.clip(next_pos, [-self.margin, -self.margin], [self.width + self.margin, self.height + self.margin])
+            self.cursor_pos = self.cursor_pos.astype(np.float32)
+            self.click_val['L'], self.click_val['R'] = (click_val_L, click_val_R)
 
-        #add motor noise
-        motor_noise = self.np_random.normal(0, self.sigma_m * np.linalg.norm(intended_acceleration), size=2)
-        actual_acceleration = self.clip_norm(intended_acceleration + motor_noise, self.a_max)
+            # ignore all attributes in attr.action
+            return
 
-        #update velocity and position
-        dt = self.dt * self.timewarp
-        self.cursor_velocity = self.clip_norm(self.cursor_velocity + actual_acceleration * dt, self.v_max)  # update velocity with acceleration and clip to v_max
+        match attr.action.aim.space:
+            case "position":
+                # get info from the intended action
+                intended_pos_x, intended_pos_y, _ = action
 
-        next_pos = (self.cursor_pos + self.cursor_velocity * dt)
-        self.cursor_pos = np.clip(next_pos, [-self.margin, -self.margin], [self.width+self.margin, self.height+self.margin])  # update position and clip to playfield bounds
+                # use intended positions directly
+                next_pos = np.array([intended_pos_x, intended_pos_y])
 
-        self.cursor_velocity[next_pos != self.cursor_pos] = 0.0  # if the cursor hits the boundary, set velocity to zero in that direction
+                # clip to window bounds
+                self.cursor_pos = np.clip(next_pos, [-self.margin, -self.margin], [self.width + self.margin, self.height + self.margin])  # update position and clip to playfield bounds
+                self.cursor_pos = self.cursor_pos.astype(np.float32)
 
-        self.cursor_pos = self.cursor_pos.astype(np.float32)
-        self.cursor_velocity = self.cursor_velocity.astype(np.float32)
+            case "acceleration":
+                #receive informalized policy action output
+                u = np.asarray(action, dtype=np.float32)
+
+                #calculate intended acceleration
+                intended_acceleration = self.a_max * self.clip_norm(u, 1.0)  # scale to a_max
+
+                #add motor noise
+                motor_noise = self.np_random.normal(0, self.sigma_m * np.linalg.norm(intended_acceleration), size=2)
+                actual_acceleration = self.clip_norm(intended_acceleration + motor_noise, self.a_max)
+
+                #update velocity and position
+                dt = self.dt * self.timewarp
+                self.cursor_velocity = self.clip_norm(self.cursor_velocity + actual_acceleration * dt, self.v_max)  # update velocity with acceleration and clip to v_max
+
+                next_pos = (self.cursor_pos + self.cursor_velocity * dt)
+                self.cursor_pos = np.clip(next_pos, [-self.margin, -self.margin], [self.width+self.margin, self.height+self.margin])  # update position and clip to playfield bounds
+
+                self.cursor_velocity[next_pos != self.cursor_pos] = 0.0  # if the cursor hits the boundary, set velocity to zero in that direction
+
+                self.cursor_pos = self.cursor_pos.astype(np.float32)
+                self.cursor_velocity = self.cursor_velocity.astype(np.float32)
+
+        match attr.action.click.automated:
+            case "auto_click":
+                match attr.action.click.space:
+                    case "position":
+                        target = self.get_target()
+                        time_remaining = target["time"] - self.current_time
+                        if time_remaining <= self.dt/2:  # click as close to the target time as the environment's time discretization allows
+                            self.click_val["L"] = 1.0
+                        else:
+                            self.click_val["L"] = 0.0
+                        self.click_val["R"] = 0.0  # this key is not used
+                    case _:
+                        Exception("Unknown value for attribute 'attr.action.click.space':", attr.action.click.space)
+            case _:
+                Exception("Unknown value for attribute 'attr.action.click.automated':", attr.action.click.automated)
 
     def _update_hit_object_splits(self):
         postrender, posthit, prehit, prerender, end = self.hit_object_splits["postrender"], self.hit_object_splits["posthit"], self.hit_object_splits["prehit"], self.hit_object_splits["prerender"], len(self.hit_objects)
@@ -242,12 +284,9 @@ class OsuEnv(gym.Env):
     # [ATTRIBUTE] self.attributes.observation
     # [ATTRIBUTE] self.attributes.reward
     def step(self, action):
-        # [ATTRIBUTE] self.attributes.action
-        target_x, target_y, self.click_val['L'], self.click_val['R'] = action
 
-        # [ATTRIBUTE] self.attributes.action.aim
-        self.cursor_pos[0] = np.clip(target_x, -self.margin, self.width+self.margin)
-        self.cursor_pos[1] = np.clip(target_y, -self.margin, self.height+self.margin)
+        # Process the new action
+        self._update_agent_state(action)
 
         # [ATTRIBUTE] self.attributes.action.click  (NOTE: I think this should probably stay *roughly* as is. The main difference would be making an action space variable that feeds indirectly into click_val via step(), rather than click_val being from the action space directly)
         for key in self.keys:
@@ -270,7 +309,7 @@ class OsuEnv(gym.Env):
         hit_results = []
 
         # Check for objects whose hit windows have passed
-        for obj in self._get_split(start="prehit", end="prerender"):
+        for obj in self.get_split(start="prehit", end="prerender"):
             assert obj["state"] == 0
             time_diff = self.current_time - obj["time"]
 
@@ -283,7 +322,7 @@ class OsuEnv(gym.Env):
         # If there's a click to register, find the hit object that was clicked (if any), determine the hit event type, and process the hit event
         # Based on: https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/UI/StartTimeOrderedHitPolicy.cs
         if click_to_register:
-            for k, obj in enumerate(self._get_split(start="prehit", end="prerender")):  # NOTE: obj index is prehit+k
+            for k, obj in enumerate(self.get_split(start="prehit", end="prerender")):  # NOTE: obj index is prehit+k
                 assert obj["state"] == 0
                 time_diff = self.current_time - obj["time"]
                 dist = np.linalg.norm(self.cursor_pos - np.array([obj["x"], obj["y"]]))
@@ -291,14 +330,14 @@ class OsuEnv(gym.Env):
                 if dist <= obj["radius"]:
                     block_hit_event = False
                     obj_blocking = None
-                    for obj_blocking_contender in self._get_split(start="prehit", end="prehit", end_offset=k):
+                    for obj_blocking_contender in self.get_split(start="prehit", end="prehit", end_offset=k):
                         obj_blocking = obj_blocking_contender  # certain types of hitobjects cannot block future hits, but said types aren't implemented here :)
                     if obj_blocking:
                         if (obj_blocking["state"] == 0) and (self.current_time < obj_blocking["time"]):
                             block_hit_event = True
 
                     if not block_hit_event:
-                        for obj_notelocked in self._get_split(start="prehit", end="prehit", end_offset=k):  # MISS: notelock
+                        for obj_notelocked in self.get_split(start="prehit", end="prehit", end_offset=k):  # MISS: notelock
                             assert obj_notelocked["state"] == 0
                             obj_notelocked["state"] = 1
                             obj_notelocked["time_hit"] = self.current_time
@@ -360,7 +399,7 @@ class OsuEnv(gym.Env):
 
         return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
-    def _get_target(self, offset=0, split="prehit", check_visible=True):
+    def get_target(self, offset=0, split="prehit", check_visible=True):
         # Get the next upcoming object, plus an offset if provided
         assert split in self.hit_object_splits
         index = self.hit_object_splits[split] + offset
@@ -371,18 +410,19 @@ class OsuEnv(gym.Env):
             return None
         return self.hit_objects[index]
 
-    def _get_split(self, start:str, end:str, start_offset:int=0, end_offset:int=0):
+    def get_split(self, start:str, end:str, start_offset:int=0, end_offset:int=0):
         # Get the next upcoming object, plus an offset if provided
         for split in (start, end):
             assert split in self.hit_object_splits
         start_index = self.hit_object_splits[start] + start_offset
         end_index = self.hit_object_splits[end] + end_offset
+        assert start_index <= end_index
         for index in (start_index, end_index):
-            assert 0 <= index < len(self.hit_objects)
+            assert 0 <= index <= len(self.hit_objects)
         return self.hit_objects[start_index:end_index]
 
     def _get_motor_obs(self):
-        target = self._get_target()
+        target = self.get_target()
 
         if target is None:
             dx = 0.0
@@ -507,7 +547,7 @@ class OsuEnv(gym.Env):
         ## -> Proximity
         penalty_distance = 0.0
         prev_obj, next_obj = None, None
-        for k, obj in enumerate(self._get_split(start="posthit", end="prerender")):
+        for k, obj in enumerate(self.get_split(start="posthit", end="prerender")):
             if obj["time"] > self.current_time:
                 if k >= 1:
                     prev_obj = self.hit_objects[k-1]
@@ -582,7 +622,7 @@ class OsuEnv(gym.Env):
         # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
 
         ## Draw hit objects
-        to_render = self._get_split(start="posthit", end="prerender")
+        to_render = self.get_split(start="posthit", end="prerender")
         to_render.reverse()
 
         for obj in to_render:
