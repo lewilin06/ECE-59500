@@ -6,9 +6,21 @@ from policy import get_action, get_action_hardcoded, get_action_from_replay
 from replay import get_replay
 from convert import get_default_generation_options
 from data_analysis import *
+from stable_baselines3 import PPO
 
 
-def run_test(map_paths={}, use_replay=False):
+def train():
+    env = OsuEnv(render_mode=None, width=512, height=384, max_objects=10)
+    try: 
+        model = PPO.load("ppo_osu")
+    except FileNotFoundError:
+        print("No Model File Found. Rerun without loading model.")                                                 
+    model = PPO("MlpPolicy", env, verbose=1)                                    #may want to change MLP Policy which is standard NN
+    model.learn(total_timesteps=100_000)
+    model.save("ppo_osu")
+
+
+def run_test(map_paths={}, use_replay=False, use_model=False):
     env = OsuEnv(render_mode="human", width=512, height=384, max_objects=10)
 
     num_episodes = 3
@@ -18,7 +30,7 @@ def run_test(map_paths={}, use_replay=False):
 
         # Generate or load a beatmap  [Lincoln: I'll set up map dataset building stuff soon. I know this is messy rn... but it's temporary]
         replay = None
-        if map_paths and map_paths != {}:
+        if map_paths and map_paths != {} and use_replay:
             beatmap_path = np.random.choice(list(map_paths.keys()))
             if map_paths[beatmap_path]:
                 replay_paths = map_paths[beatmap_path]
@@ -35,6 +47,9 @@ def run_test(map_paths={}, use_replay=False):
         history = []
         step_count = 0
 
+        if use_model: 
+            model = PPO.load("ppo_osu")
+
         print(f"\n--- Starting Episode {episode + 1} ---")
 
         while not (terminated or truncated):
@@ -43,6 +58,8 @@ def run_test(map_paths={}, use_replay=False):
             if use_replay:  # actions determined by the given replay
                 assert replay is not None
                 action = get_action_from_replay(env, replay_event=replay[step_count])
+            elif use_model:
+                action, _ = model.predict(obs,deterministic=True)
             elif hardcoded:  # deterministic, hardcoded actions
                 action = get_action_hardcoded(env)
             else:  # actions from our learned policy
@@ -76,4 +93,5 @@ if __name__ == "__main__":
         #"osu_beatmaps/example_osu_file.txt":None,
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
-    run_test(map_paths=map_paths, use_replay=False)
+    train()
+    run_test(map_paths=map_paths, use_replay=False,use_model=True)

@@ -1,6 +1,7 @@
 
 import gymnasium as gym
 from gymnasium import spaces
+from gymnasium.spaces.utils import flatten_space,unflatten
 import numpy as np
 import pygame # for visualization
 from collections import deque
@@ -36,11 +37,18 @@ class OsuEnv(gym.Env):
         self.v_max = v_max
         self.sigma_m = sigma_m
 
+        self.position_normalization_x = margin+width/2        #used for normalization of aim position
+        self.position_normalization_y = margin+height/2
+        self.position_offset_x = width/2                      #offset position to return to pixel position
+        self.position_offset_y = height/2
+
+        self.time_delta_max = 5.0
+
         # [ATTRIBUTE] self.attributes.action  NOTE: Although the agent is allowed to *attempt* unbounded velocity and acceleration, the step() function should ensure realistic movement. Further, the action noise may scale with attempted action rather than true movement, such that attempted extreme movements will be highly imprecise.
         action_space_click_list = {
             "position":  # [keyL, keyR], where a key is valued 1.0 when fully pressed, 0.0 when not pressed at all, and goes negative if the agent's finger is above the key
                 spaces.Box(
-                    low=np.array([-np.inf, -np.inf], dtype=np.float32),
+                    low=np.array([-1.0, -1.0], dtype=np.float32),
                     high=np.array([1.0, 1.0], dtype=np.float32),
                     shape=(2,),
                     dtype=np.float32
@@ -63,8 +71,8 @@ class OsuEnv(gym.Env):
         action_space_aim_list = {
             "position":  # [cursor_x, cursor_y]
                 spaces.Box(
-                    low=np.array([-margin, -margin], dtype=np.float32),
-                    high=np.array([width+margin, height+margin], dtype=np.float32),
+                    low=np.array([-1, -1], dtype=np.float32),
+                    high=np.array([1, 1], dtype=np.float32),
                     shape=(2,),
                     dtype=np.float32
                 ),
@@ -83,10 +91,14 @@ class OsuEnv(gym.Env):
                     dtype=np.float32
                 ),
         }
-        if attr.action.aim.space == "acceleration":
-            self.action_space = action_space_aim_list["acceleration"]
-        else:
-            self.action_space = spaces.Tuple((action_space_aim_list[attr.action.aim.space], action_space_click_list[attr.action.click.space]))
+
+        action_space = spaces.Dict({
+            "aim" : action_space_aim_list[attr.action.aim.space],
+            "click" : action_space_click_list[attr.action.click.space]
+        })
+
+        self.orig_action_space = action_space
+        self.action_space = flatten_space(self.orig_action_space)
 
         self.keys = ['L', 'R']
         self.actuation_point = {'L':0.5, 'R':0.5}  # the point at which each key transitions between active and not active
@@ -102,7 +114,7 @@ class OsuEnv(gym.Env):
             obs_dim = self.max_objects*5 + 3
     
         self.observation_space = spaces.Box(
-            low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
+            low=-1.0, high=1.0, shape=(obs_dim,), dtype=np.float32
         )
 
         self.render_mode = render_mode
@@ -212,7 +224,8 @@ class OsuEnv(gym.Env):
         match attr.action.aim.space:
             case "position":
                 # get info from the intended action
-                intended_pos_x, intended_pos_y, _ = action
+                intended_pos_x = action[0]*self.position_normalization_x + self.position_offset_x
+                intended_pos_y = action[1]*self.position_normalization_y + self.position_offset_y
 
                 # use intended positions directly
                 next_pos = np.array([intended_pos_x, intended_pos_y])
@@ -249,12 +262,13 @@ class OsuEnv(gym.Env):
                 match attr.action.click.space:
                     case "position":
                         target = self.get_target()
-                        time_remaining = target["time"] - self.current_time
-                        if time_remaining <= self.dt/2:  # click as close to the target time as the environment's time discretization allows
-                            self.click_val["L"] = 1.0
-                        else:
-                            self.click_val["L"] = 0.0
-                        self.click_val["R"] = 0.0  # this key is not used
+                        if target != None: 
+                            time_remaining = target["time"] - self.current_time
+                            if time_remaining <= self.dt/2:  # click as close to the target time as the environment's time discretization allows
+                                self.click_val["L"] = 1.0
+                            else:
+                                self.click_val["L"] = 0.0
+                            self.click_val["R"] = 0.0  # this key is not used
                     case _:
                         Exception("Unknown value for attribute 'attr.action.click.space':", attr.action.click.space)
             case _:
@@ -463,14 +477,24 @@ class OsuEnv(gym.Env):
         obs_list = []
         # [ATTRIBUTE] NOTE: Can apply Gaussian noise to obj x and y here. May be applicable to time_delta as well, though I suspect there may be some complications with self-consistency across nearby timesteps.
         for obj in upcoming:
-            time_delta = obj["time"] - self.current_time
-            obs_list.extend([obj["x"], obj["y"], time_delta, obj["radius"], float(obj["state"])])
+            time_delta = (obj["time"] - self.current_time)/self.time_delta_max
+            object_x = (obj["x"] - self.position_offset_x)/self.position_normalization_x
+            object_y = (obj["y"]- self.position_offset_y)/self.position_normalization_y
+            object_radius = obj["radius"]/self.width            #radius of circle shouldn't exceed screen width
+            object_state = float(obj["state"])
+            obs_list.extend([object_x, object_y, time_delta, object_radius, object_state])
 
         # Append cursor position and current clock time
         # [ATTRIBUTE] NOTE: Can apply Gaussian noise to cursor_pos here
-        obs_list.extend([self.cursor_pos[0], self.cursor_pos[1], self.current_time])
+        cursor_pos_x = (self.cursor_pos[0] - self.position_offset_x) / self.position_normalization_x 
+        cursor_pos_y = (self.cursor_pos[1] - self.position_offset_y) / self.position_normalization_y
+        time = self.current_time
 
-        observation = np.array(obs_list, dtype=np.float32)
+        time = 0    #hardcoding to 0 currently due to unnecessary information
+
+        obs_list.extend([cursor_pos_x, cursor_pos_y, time])
+
+        observation = np.clip(np.array(obs_list, dtype=np.float32),self.observation_space.low,self.observation_space.high)
         return observation
 
 
@@ -531,7 +555,7 @@ class OsuEnv(gym.Env):
 
     def _get_reward(self, hit_results):
         parameters = {  # NOTE: weights are not necessarily representative of the true relative weight each factor is given in the final reward value
-            "hit_results_weight": 1.0,
+            "hit_results_weight": 0.0,                             # set to 0 currently to just learn proximity
             "hit_results_values": [None, -5.0, +1.0, 0.0, -2.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
             "distance_weight": 0.2,
             "distance_time_dependence": 10.0,
