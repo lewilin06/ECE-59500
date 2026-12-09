@@ -462,7 +462,7 @@ class OsuEnv(gym.Env):
                 pad_object_time = upcoming[-1]["time"] + self.approach_time + len(upcoming)  # certainly beyond the render window, and ensures strictly increasing object times in the array
             else:
                 pad_object_time = self.current_time + self.approach_time + 1.0
-            upcoming.append({"x": self.width/2, "y": self.height/2, "time": pad_object_time, "radius": 0.0, "state": -1})  # using state -1 as the distinct padding state
+            upcoming.append({"x": self.width/2, "y": self.height/2, "time": pad_object_time, "radius": self.width, "state": -1})  # using state -1 as the distinct padding state
 
         ## Begin building the observations
         # [ATTRIBUTE] NOTE: Can apply Gaussian noise to all positions, distances, and velocities. May also be applicable to time_delta, though I suspect there may be some complications with self-consistency across nearby timesteps.
