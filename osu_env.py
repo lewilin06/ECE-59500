@@ -33,6 +33,8 @@ class OsuEnv(gym.Env):
         self.margin = margin
         self.max_objects = max_objects
 
+        self.rng = np.random.default_rng()
+
         if attr.action.aim.space == "acceleration":
             self.a_max = a_max
             self.v_max = v_max
@@ -163,7 +165,9 @@ class OsuEnv(gym.Env):
                 stream_scale=gen_options["stream_scale"], jump_scale=gen_options["jump_scale"]
             )
         else:
-            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=33, bpm=80) # default map generation
+            notes = self.rng.integers(low=10,high=100)
+            bpm = self.rng.integers(low=10,high=100)
+            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm) # default map generation
         self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": len(self.hit_objects)}
 
         if options and "replay" in options:
