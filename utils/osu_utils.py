@@ -1,6 +1,6 @@
 
 def cs_to_radius(cs):
-    assert cs < 11.0  # true upper limit: 85/7  (12 + 1/7)
+    assert cs < 12.0  # true upper limit: 85/7  (12 + 1/7)
     return (54.4 - 4.48 * cs) * 1.00041
 
 def ar_to_seconds(ar):

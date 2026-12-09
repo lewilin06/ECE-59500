@@ -103,6 +103,7 @@ def generate_osu_beatmap(width=512, height=384, notes=65, bpm=120, t_init=1.0, s
         if cs is None:
             cs = 4.0
         radius = cs_to_radius(cs)
+    
     frequency = 60/bpm
 
     time = t_init

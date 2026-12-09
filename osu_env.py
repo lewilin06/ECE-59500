@@ -167,7 +167,8 @@ class OsuEnv(gym.Env):
         else:
             notes = self.rng.integers(low=10,high=100)
             bpm = self.rng.integers(low=10,high=100)
-            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm) # default map generation
+            cs = self.rng.uniform(0,11)
+            self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm,cs = cs) # default map generation
         self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": len(self.hit_objects)}
 
         if options and "replay" in options:
