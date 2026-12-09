@@ -1,13 +1,14 @@
 
 def cs_to_radius(cs):
+    assert cs < 11.0  # true upper limit: 85/7  (12 + 1/7)
     return (54.4 - 4.48 * cs) * 1.00041
 
 def ar_to_seconds(ar):
-    assert ar<13.0
+    assert ar < 13.0 # true upper limit: 13
     return 1.2 + 0.12*(5-ar) if ar<5.0 else 1.2 - 0.15*(ar-5)
 
 def od_to_hitwindows(od):
-    assert od < 40/3
+    assert od < 10.5 # true upper limit: 40/3  (13 + 1/3)
     return 0.080-0.006*od, 0.140-0.008*od, 0.200-0.010*od
 
 def apply_ez(map_attributes):

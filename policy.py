@@ -17,6 +17,7 @@ def get_action(observation, options=None):
 
 def get_action_hardcoded(env:OsuEnv, options=None):
     # TODO [Lincoln?] use options for absolute positioning, velocity-based, and force-based actions
+    action_list = []
 
     current_pos = env.cursor_pos
 
@@ -46,21 +47,22 @@ def get_action_hardcoded(env:OsuEnv, options=None):
         next_pos = current_pos + (direction / dist) * speed
     else:
         next_pos = target_pos
+    next_pos = env.normalize_position(next_pos[0], next_pos[1])
+    action_list.extend(next_pos)
 
-    # Trigger a click if within time error window and close to the object spatial radius
-    is_in_time_window = abs(time_diff) <= 0.01  # error window slightly larger than one 60fps frame
-    is_in_spatial_radius = dist <= radius
+    if attr.action.click.automated == "auto_click":
+        # Trigger a click if within time error window and close to the object spatial radius
+        is_in_time_window = abs(time_diff) <= 0.01  # error window slightly larger than one 60fps frame
+        is_in_spatial_radius = dist <= radius
+        click_action_L = 1.0 if (is_in_time_window and is_in_spatial_radius) else 0.0
+        click_action_R = 0.0
+        action_list.extend([click_action_L, click_action_R])
 
-    # Only uses left-click
-    click_action = {
-        'L' : 1.0 if (is_in_time_window and is_in_spatial_radius) else 0.0,
-        'R' : 0.0,
-    }
-
-    return np.array([next_pos[0], next_pos[1], click_action['L'], click_action['R']], dtype=np.float32)
+    return np.array(action_list, dtype=np.float32)
 
 
 def get_action_from_replay(env:OsuEnv, replay_event, options=None):
+    # NOTE: Normalization is not required for replay actions
     next_cursor = np.array((replay_event['x'], replay_event['y']))
 
     keys = replay_event['keys']

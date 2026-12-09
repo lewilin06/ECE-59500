@@ -24,33 +24,36 @@ def linear(x, a=1.0, b=0.0, low=0.0, high=1.0):
 @dataclass(frozen=True)
 class Noise:  # used in [self.attributes.action.aim, self.attributes.action.click]; not all settings are supported
     # TODO NOTE [Lincoln] attribute for something like "limited focus" that increases noise to all action types when using focus (e.g. difficult reading makes aim and tapping less precise, even if they can read it perfectly fine)
-    type: str = ["none", "gaussian"][0]
+    type: str = ["none", "gaussian"][1]  # currently implemented only for accel-based aim
     strength: float = linear(0.0, high=np.inf)
 
 # [ATTRIBUTE] self.attributes.action.aim
 @dataclass(frozen=True)
 class Aim:
-    space: str = ["position", "velocity", "acceleration"][0]  # currently supports space(s) [0], but not space(s) [1, 2]
+    space: str = ["position", "velocity", "acceleration"][2]  # currently supports space(s) [0, 2], but not space(s) [1]
     noise: Noise = Noise()  # currently supports noise type(s) [0], but not type(s) [1]
-    # NOTE: ^^ this is noise present in the step() function, *not* noise induced by a stochastic policy
 # [ATTRIBUTE] self.attributes.action.click
 @dataclass(frozen=True)
 class Click:
-    automated: bool = ["auto_click"][0]  # policies that handle click actions are not yet supported...
+    automated: str = ["auto_click"][0]  # policies that handle click actions are not yet supported...
     space: str = ["position", "velocity", "acceleration"][0]  # currently supports space(s) [0], but not space(s) [1, 2]
     noise: Noise = Noise()  # currently supports noise type(s) [0], but not type(s) [1]
-    # NOTE: ^^ this is noise present in the step() function, *not* noise induced by a stochastic policy
 # [ATTRIBUTE] self.attributes.action
 @dataclass(frozen=True)
 class Action:
     aim: Aim = Aim()
     click: Click = Click()
 
+# [ATTRIBUTE] self.attributes.observation
+@dataclass(frozen=True)
+class Observation:
+    object_position: str = ["absolute", "relative"][1]
+
 # [ATTRIBUTE] self.attributes
 @dataclass(frozen=True)
 class Attributes:
     action: Action = Action()
-    observation: None = None
+    observation: Observation = Observation()
     reward: None = None
     policy: None = None
     optimization: None = None
