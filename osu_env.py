@@ -33,6 +33,10 @@ class OsuEnv(gym.Env):
         self.margin = margin
         self.max_objects = max_objects
 
+        self.reaction_time = 0.2    #in seconds
+        self.focus_time = 1.0
+        self.distance_focus_weight = 1.0
+
         self.rng = np.random.default_rng()
 
         if attr.action.aim.space == "acceleration":
@@ -166,7 +170,7 @@ class OsuEnv(gym.Env):
             )
         else:
             notes = self.rng.integers(low=10,high=100)
-            bpm = self.rng.integers(low=10,high=100)
+            bpm = self.rng.integers(low=10,high=300)
             cs = self.rng.uniform(0,11)
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm,cs = cs) # default map generation
         self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": len(self.hit_objects)}
@@ -486,7 +490,15 @@ class OsuEnv(gym.Env):
 
         prev_x, prev_y = self.cursor_pos
         for obj in upcoming:
-            cur_x, cur_y = obj["x"], obj["y"]
+            screen_time = self.approach_time - (obj["time"]-self.current_time)
+            if screen_time > self.focus_time:
+                cur_x, cur_y = obj["x"], obj["y"]
+            else:
+                object_location = np.array([obj["x"],obj["y"]])
+                cursor_location = np.array([self.cursor_pos[0],self.cursor_pos[1]])
+                exponent = (screen_time-self.focus_time)/self.focus_time - self.distance_focus_weight*np.linalg.norm(object_location-cursor_location)
+                focus_scale = self.margin*np.exp(exponent) ####FOCUS SCALE
+                cur_x,cur_y = self.rng.normal(loc=obj["x"],scale = focus_scale),self.rng.normal(loc=obj["y"],scale = focus_scale)
             match attr.observation.object_position:
                 case "absolute":
                     pos_x, pos_y = self.normalize_position(cur_x, cur_y)
@@ -498,7 +510,10 @@ class OsuEnv(gym.Env):
             object_radius = obj["radius"]/self.width            #radius of circle shouldn't exceed screen width
             object_state = 1.0 if obj["state"]==0 else 0.0  # used solely to ignore state -1 (upcoming objects can otherwise only have state 0)
             new_observation = [pos_x, pos_y, time_delta, object_radius, object_state]
-            obs_list.extend(new_observation)  # ADD OBSERVATIONS: 5*self.max_objects
+            if screen_time>self.reaction_time:
+                obs_list.extend(new_observation)  # ADD OBSERVATIONS: 5*self.max_objects
+            else:
+                obs_list.extend([0,0,1,1,0]) #same as padding state
             prev_x, prev_y = cur_x, cur_y
 
         for o in obs_list:  # The observation space uses a constant, normalized bound. Ensure it is not broken

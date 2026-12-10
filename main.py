@@ -15,7 +15,7 @@ max_objects = 2
 
 
 def train(timesteps=100_000, lr=3e-4):
-    env = OsuEnv(render_mode=None, width=width, height=height, max_objects=max_objects)
+    env = OsuEnv(render_mode="human", width=width, height=height, max_objects=max_objects)
     try: 
         model = PPO.load("ppo_osu", env = env, device='cpu')
     except FileNotFoundError:
@@ -100,5 +100,5 @@ if __name__ == "__main__":
         #"osu_beatmaps/example_osu_file.txt":None,
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
-    #train(timesteps=500_000, lr=3e-4)
+    #train(timesteps=100_000, lr=3e-4)
     run_test(map_paths=map_paths, action_source="model")
