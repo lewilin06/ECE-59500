@@ -128,7 +128,7 @@ class OsuEnv(gym.Env):
         self.total_reward = 0.0
         self.reward_params = {  # NOTE: weights are not necessarily representative of the true relative weight each factor is given in the final reward value
             "hit_results_weight": 1.0,
-            "hit_results_values": [None, -5.0, +1.0, 0.0, -2.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
+            "hit_results_values": [None, -5.0, +10.0, +1.0, 0.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
             "distance_weight": 0.2,
             "distance_time_cutoff": 0.3,  # [0.0, 1.0)
             "distance_time_dependence": 15.0,
@@ -178,6 +178,7 @@ class OsuEnv(gym.Env):
             )
         else:
             notes = self.rng.integers(low=10,high=100)
+            notes = 50  #hardcoding to 50 for better reward understanding
             bpm = self.rng.integers(low=10,high=300)
             cs = self.rng.uniform(0,11)
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm,cs = cs) # default map generation
@@ -603,7 +604,7 @@ class OsuEnv(gym.Env):
         for k, obj in enumerate(self.get_split(start="posthit", end="prerender")):
             if obj["time"] > self.current_time:
                 if k >= 1:
-                    prev_obj = self.hit_objects[k-1]
+                    prev_obj = self.hit_objects[self.hit_object_splits["posthit"]+k-1]
                 next_obj = obj
                 break
         if next_obj:
