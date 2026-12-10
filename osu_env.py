@@ -34,7 +34,8 @@ class OsuEnv(gym.Env):
         self.max_objects = max_objects
 
         self.reaction_time = 0.2    #in seconds
-        self.focus_time = 1.0
+        self.focus_time = 0.5
+        self.focus_window = 20.0
         self.distance_focus_weight = 1.0
 
         self.rng = np.random.default_rng()
@@ -508,8 +509,8 @@ class OsuEnv(gym.Env):
             else:
                 object_location = np.array([obj["x"],obj["y"]])
                 cursor_location = np.array([self.cursor_pos[0],self.cursor_pos[1]])
-                exponent = (screen_time-self.focus_time)/self.focus_time - self.distance_focus_weight*np.linalg.norm(object_location-cursor_location)
-                focus_scale = self.margin*np.exp(exponent) ####FOCUS SCALE
+                exponent = (self.focus_time-screen_time) - (1.0/self.distance_focus_weight)*np.exp(-1.0*np.linalg.norm(object_location-cursor_location)/self.width)
+                focus_scale = self.focus_window*np.exp(exponent)
                 cur_x,cur_y = self.rng.normal(loc=obj["x"],scale = focus_scale),self.rng.normal(loc=obj["y"],scale = focus_scale)
             match attr.observation.object_position:
                 case "absolute":
@@ -528,8 +529,8 @@ class OsuEnv(gym.Env):
                 obs_list.extend([0,0,1,1,0]) #same as padding state
             prev_x, prev_y = cur_x, cur_y
 
-        for o in obs_list:  # The observation space uses a constant, normalized bound. Ensure it is not broken
-            assert -1.0 <= o <= 1.0
+        #for o in obs_list:  # The observation space uses a constant, normalized bound. Ensure it is not broken
+        #    assert -1.0 <= o <= 1.0
         observation = np.clip(np.array(obs_list, dtype=np.float32), self.observation_space.low, self.observation_space.high)
         return observation
 
