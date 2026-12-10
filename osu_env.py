@@ -247,6 +247,9 @@ class OsuEnv(gym.Env):
                 #receive informalized policy action output
                 u = np.asarray(action, dtype=np.float32)
 
+                # real-time time delta
+                dt = self.dt/self.timewarp
+
                 #calculate intended acceleration
                 intended_acceleration = self.a_max * self.clip_norm(u, 1.0)  # scale to a_max
 
@@ -255,9 +258,9 @@ class OsuEnv(gym.Env):
                 actual_acceleration = self.clip_norm(intended_acceleration + motor_noise, self.a_max)
 
                 #update velocity and position
-                self.cursor_velocity = self.clip_norm(self.cursor_velocity * (1-self.friction)**self.dt + actual_acceleration * self.dt, self.v_max)  # update velocity with acceleration and clip to v_max
+                self.cursor_velocity = self.clip_norm(self.cursor_velocity * (1-self.friction)**dt + actual_acceleration * dt, self.v_max)  # update velocity with acceleration and clip to v_max
 
-                next_pos = (self.cursor_pos + self.cursor_velocity * self.dt)
+                next_pos = (self.cursor_pos + self.cursor_velocity * dt)
                 self.cursor_pos = np.clip(next_pos, [-self.margin, -self.margin], [self.width+self.margin, self.height+self.margin])  # update position and clip to playfield bounds
 
                 self.cursor_velocity[next_pos != self.cursor_pos] = 0.0  # if the cursor hits the boundary, set velocity to zero in that direction
@@ -514,7 +517,7 @@ class OsuEnv(gym.Env):
                     pos_x, pos_y = self.normalize_distance(cur_x - prev_x, cur_y - prev_y)
                 case _:
                     Exception("Unknown value of attribute 'attr.observation.object_position':", attr.observation.object_position)
-            time_delta = (obj["time"] - self.current_time)/self.time_delta_max
+            time_delta = (obj["time"] - self.current_time)/self.time_delta_max/self.timewarp
             object_radius = obj["radius"]/self.width            #radius of circle shouldn't exceed screen width
             object_state = 1.0 if obj["state"]==0 else 0.0  # used solely to ignore state -1 (upcoming objects can otherwise only have state 0)
             new_observation = [pos_x, pos_y, time_delta, object_radius, object_state]

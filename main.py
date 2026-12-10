@@ -11,7 +11,7 @@ from stable_baselines3 import PPO
 
 # Some environment parameters
 width, height = (512, 384)
-max_objects = 4
+max_objects = 4  # TODO revert to 4
 
 
 def train(timesteps=100_000, lr=3e-4):
@@ -101,4 +101,4 @@ if __name__ == "__main__":
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
     #train(timesteps=100_000, lr=3e-4)
-    run_test(map_paths=map_paths, generate_map=True, action_source="model")
+    run_test(map_paths=map_paths, generate_map=False, action_source="model")
