@@ -34,9 +34,9 @@ class OsuEnv(gym.Env):
         self.max_objects = max_objects
 
         self.reaction_time = 0.2    #in seconds
-        self.focus_time = 0.5
+        self.focus_time = 0.5  #time in seconds after reaction time
         self.focus_window = 20.0
-        self.distance_focus_weight = 1.0
+        self.distance_focus_weight = 0.8
 
         self.rng = np.random.default_rng()
 
@@ -509,7 +509,10 @@ class OsuEnv(gym.Env):
             else:
                 object_location = np.array([obj["x"],obj["y"]])
                 cursor_location = np.array([self.cursor_pos[0],self.cursor_pos[1]])
-                exponent = (self.focus_time-screen_time) - (1.0/self.distance_focus_weight)*np.exp(-1.0*np.linalg.norm(object_location-cursor_location)/self.width)
+                distance = np.linalg.norm(object_location-cursor_location)
+                distance_weight = 5*self.distance_focus_weight  #e^-x is roughly 1% at x=5
+                time_weight = 5*self.distance_focus_weight
+                exponent = -1.0*time_weight*((screen_time-self.reaction_time)-self.focus_time)/self.focus_time - distance_weight*(self.width-distance)/self.width
                 focus_scale = self.focus_window*np.exp(exponent)
                 cur_x,cur_y = self.rng.normal(loc=obj["x"],scale = focus_scale),self.rng.normal(loc=obj["y"],scale = focus_scale)
             match attr.observation.object_position:

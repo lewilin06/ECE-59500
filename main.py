@@ -100,5 +100,5 @@ if __name__ == "__main__":
         #"osu_beatmaps/example_osu_file.txt":None,
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
-    train(timesteps=500_000, lr=3e-4)
+    #train(timesteps=500_000, lr=3e-4)
     run_test(map_paths=map_paths, generate_map=False, action_source="model")
