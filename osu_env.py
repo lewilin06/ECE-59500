@@ -126,6 +126,14 @@ class OsuEnv(gym.Env):
 
         # [ATTRIBUTE] self.attributes.reward
         self.total_reward = 0.0
+        self.reward_params = {  # NOTE: weights are not necessarily representative of the true relative weight each factor is given in the final reward value
+            "hit_results_weight": 1.0,
+            "hit_results_values": [None, -5.0, +1.0, 0.0, -2.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
+            "distance_weight": 0.2,
+            "distance_time_cutoff": 0.3,  # [0.0, 1.0)
+            "distance_time_dependence": 15.0,
+            "extra_click_weight": 0.0,
+        }
 
         # Pygame setup
         self.window = None
@@ -578,13 +586,7 @@ class OsuEnv(gym.Env):
 
 
     def _get_reward(self, hit_results):
-        parameters = {  # NOTE: weights are not necessarily representative of the true relative weight each factor is given in the final reward value
-            "hit_results_weight": 1.0,
-            "hit_results_values": [None, -5.0, +1.0, 0.0, -2.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
-            "distance_weight": 0.2,
-            "distance_time_dependence": 10.0,
-            "extra_click_weight": 0.0,
-        }
+        parameters = self.reward_params
 
         ## -> Hit Results
         reward_hit_results = 0.0
@@ -604,15 +606,16 @@ class OsuEnv(gym.Env):
         if next_obj:
             # Distance:
             scale = 0.01 * (self.width+self.height)/2
-            normalized_dist = max(0.0, np.linalg.norm(self.cursor_pos - np.array([next_obj["x"], next_obj["y"]]))) / scale  # " - next_obj["radius"]" has been removed :(
+            normalized_dist = max(0.0, np.linalg.norm(self.cursor_pos - np.array([next_obj["x"], next_obj["y"]])) - next_obj["radius"]) / scale
             # Time:
             next_time = next_obj["time"]
             prev_time = (next_obj["time"] - self.approach_time) if (prev_obj is None) else (prev_obj["time"])
             normalized_time_diff = (next_time - self.current_time) / (next_time - prev_time)
             assert 0.0 <= normalized_time_diff <= 1.0
             # Penalty calculation:
-            time_dependence = parameters["distance_time_dependence"]
-            penalty_distance += normalized_dist / (1.0 + time_dependence*normalized_time_diff)**2
+            if normalized_time_diff <= 1-parameters["distance_time_cutoff"]:
+                time_dependence = parameters["distance_time_dependence"]
+                penalty_distance += normalized_dist / (1.0 + time_dependence*normalized_time_diff)**2
         penalty_distance *= self.dt
 
         ## -> Extra Click Penalty

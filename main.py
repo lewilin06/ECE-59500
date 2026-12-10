@@ -25,7 +25,7 @@ def train(timesteps=100_000, lr=3e-4):
     model.save("ppo_osu")
 
 
-def run_test(map_paths={}, action_source="model"):
+def run_test(map_paths={}, generate_map=True, action_source="model"):
     env = OsuEnv(render_mode="human", width=width, height=height, max_objects=max_objects)
 
     num_episodes = 3
@@ -35,13 +35,13 @@ def run_test(map_paths={}, action_source="model"):
 
         # Generate or load a beatmap  [Lincoln: I'll set up map dataset building stuff soon. I know this is messy rn... but it's temporary]
         replay = None
-        if map_paths and map_paths != {} and action_source=="replay":
+        if map_paths and map_paths != {} and not generate_map:
             beatmap_path = np.random.choice(list(map_paths.keys()))
-            if map_paths[beatmap_path]:
+            if action_source=="replay" and map_paths[beatmap_path]:
                 replay_paths = map_paths[beatmap_path]
                 replay = get_replay(np.random.choice(replay_paths))
+                options["replay"] = replay
             options["beatmap_path"] = beatmap_path
-            options["replay"] = replay
         else:
             options["beatmap_generation_options"] = get_default_generation_options(episode, num_episodes)
 
@@ -101,4 +101,4 @@ if __name__ == "__main__":
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
     #train(timesteps=100_000, lr=3e-4)
-    run_test(map_paths=map_paths, action_source="model")
+    run_test(map_paths=map_paths, generate_map=True, action_source="model")
