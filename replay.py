@@ -1,3 +1,4 @@
+import math
 
 import osrparse  # pip install osrparse
 from osrparse import Replay, Key, parse_replay_data
@@ -17,10 +18,12 @@ r.replay_id, r.rng_seed
 
 
 class StandardReplay:
-    def __init__(self, data:list, env:OsuEnv|None=None, source:str="replay"):
+    valid_sources = ["osrparse", "history", "average"]
+
+    def __init__(self, data:list, env:OsuEnv|None=None, source:str="osrparse"):
         self.data = []
         match source:
-            case "replay":
+            case "osrparse":
                 self.data = data
                 self.data = [replay_event.__dict__ for replay_event in self.data]
                 for replay_event in self.data:
@@ -49,7 +52,7 @@ class StandardReplay:
                     time_cur = h["time"]
                     time_delta = time_cur - time_prev
                     click_val_L, click_val_R = h["click_val"]["L"], h["click_val"]["R"]
-                    key_L, key_R = (click_val_L > env.actuation_point), (click_val_R > env.actuation_point)
+                    key_L, key_R = (click_val_L > env.actuation_point["L"]), (click_val_R > env.actuation_point["R"])
                     replay_event = {
                         'time_delta': time_delta,
                         'x': x,
@@ -62,11 +65,42 @@ class StandardReplay:
                     self.data.append(replay_event)
                     time_prev = time_cur
 
+            case "average":
+                pass  # TODO implement!
+
             case _:
                 Exception(f"Unknown replay source: {source}")
 
-    def rediscretize(self, dt):
-        pass
+    def rediscretize(self, dt_new):
+        data_old = self.data
+        self.data = []
+
+        current_time = math.floor(data_old[0]["time_delta"]/dt_new)*dt_new
+        index_old = 0
+        replay_event_old = data_old[index_old]
+        replay_event = {
+            'time_delta': current_time,
+            'x': replay_event_old["x"],
+            'y': replay_event_old["y"],
+            'keys': replay_event_old["keys"]
+        }
+        self.data.append(replay_event)
+
+        time_old = 0.0
+        for index_old in range(len(data_old)):
+            replay_event_old = data_old[index_old]
+            time_old += replay_event_old["time_delta"]
+            x, y = replay_event_old["x"], replay_event_old["y"]
+            keys = replay_event_old["keys"]
+            while current_time <= time_old:
+                replay_event = {
+                    'time_delta': dt_new,
+                    'x': x,
+                    'y': y,
+                    'keys': keys
+                }
+                self.data.append(replay_event)
+                current_time += dt_new
 
 
 def get_replay(path) -> StandardReplay:
