@@ -3,7 +3,7 @@ import numpy as np
 
 from osu_env import OsuEnv
 from policy import get_action, get_action_hardcoded, get_action_from_replay
-from replay import get_replay
+from replay import get_replay, StandardReplay
 from convert import get_default_generation_options
 from data_analysis import *
 from stable_baselines3 import PPO
@@ -25,7 +25,7 @@ def train(timesteps=100_000, lr=3e-4):
     model.save("ppo_osu")
 
 
-def run_test(map_paths={}, generate_map=True, action_source="model"):
+def run_test(map_paths={}, generate_map:bool=True, action_source:str="model", deterministic_policy:bool=True):
     env = OsuEnv(render_mode="human", width=width, height=height, max_objects=max_objects)
 
     num_episodes = 3
@@ -53,20 +53,24 @@ def run_test(map_paths={}, generate_map=True, action_source="model"):
         step_count = 0
 
         model = None
+        replay_data = None
         if action_source=="model":
             model = PPO.load("ppo_osu", device='cpu')
+        elif action_source=="replay":
+            assert replay is not None
+            replay_data = replay.data
 
         print(f"\n--- Starting Episode {episode + 1} ---")
 
+        reconstructed_replay_data = None
         while not (terminated or truncated):
             # [ATTRIBUTE] self.attributes.action
             action = None
             match action_source:
                 case "replay":  # actions determined by the given replay
-                    assert replay is not None
-                    action = get_action_from_replay(env, replay_event=replay[step_count])
+                    action = get_action_from_replay(env, replay_event=replay_data[step_count])
                 case "model":  # actions from our learned policy
-                    action, _ = model.predict(obs,deterministic=True)
+                    action, _ = model.predict(obs, deterministic=deterministic_policy)
                 case "hardcoded":  # deterministic, hardcoded actions
                     action = get_action_hardcoded(env)
                 case _:
@@ -82,6 +86,9 @@ def run_test(map_paths={}, generate_map=True, action_source="model"):
             }
             history.append(step_data)
             step_count += 1
+
+            if terminated and "agent_history" in info:
+                reconstructed_replay_data = StandardReplay(info["agent_history"])
 
         total_reward = 0.0
         for step in history:
@@ -101,4 +108,4 @@ if __name__ == "__main__":
         "osu_beatmaps/tech/2513884-5544123/beatmap.txt":("osu_beatmaps/tech/2513884-5544123/7288639966.osr",),
     }
     #train(timesteps=500_000, lr=3e-4)
-    run_test(map_paths=map_paths, generate_map=False, action_source="model")
+    run_test(map_paths=map_paths, generate_map=False, action_source="replay", deterministic_policy=True)

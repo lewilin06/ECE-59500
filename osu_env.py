@@ -4,7 +4,9 @@ from gymnasium import spaces
 from gymnasium.spaces.utils import flatten_space,unflatten
 import numpy as np
 import pygame # for visualization
+
 from collections import deque
+from typing import Any
 
 from attributes import attributes as attr
 from convert import load_osu_beatmap, generate_osu_beatmap
@@ -35,7 +37,7 @@ class OsuEnv(gym.Env):
 
         ## Rendering settings:
         self.render_300s = True  # NOTE: Change to false if hit judgments clutter the playfield too much
-        self.render_internal_model = True  # Overlays observations on top of the existing render
+        self.render_internal_model = False  # Overlays observations on top of the existing render
         self.render_internal_model_ignore_invalid = True  # Ignores padding objects
         self.render_internal_model_opacity = 0.3
 
@@ -121,7 +123,7 @@ class OsuEnv(gym.Env):
         self.cursor_velocity = np.zeros(2, dtype=np.float32) #Added from zain
         self.cursor_trail_fadetime = 0.25
         self.cursor_trail_length = int(100*self.cursor_trail_fadetime)
-        self.cursor_pos_history = []
+        self.agent_history = []
         self.current_time = 0.0
         self.current_timestep = 0
         self.current_accuracy = 100.0
@@ -209,6 +211,8 @@ class OsuEnv(gym.Env):
 
         if options and "replay" in options:
             self.replay = options["replay"]
+        else:
+            self.replay = None
 
         if self.render_mode == "human":
             self.render()
@@ -343,7 +347,7 @@ class OsuEnv(gym.Env):
         click_to_register = np.array(list(self.click_to_register.values()), dtype=bool).any()
 
         if self.replay:  # replays use slightly different timing update mechanics
-            self.dt = self.replay[self.current_timestep]['time_delta']
+            self.dt = self.replay.data[self.current_timestep]['time_delta']
         self.current_time += self.dt
 
         # Update hit object splits
@@ -427,8 +431,9 @@ class OsuEnv(gym.Env):
             "x": self.cursor_pos[0],
             "y": self.cursor_pos[1],
             "time": self.current_time,
+            "click_val": self.click_val
         }
-        self.cursor_pos_history.append(cursor_data)
+        self.agent_history.append(cursor_data)
 
         # Build the reward for this timestep
         reward = self._get_reward(hit_results)
@@ -445,12 +450,20 @@ class OsuEnv(gym.Env):
         if self.render_mode == "human":
             self.render() # Render in real time
         # TODO [Lincoln] Option to save a video without displaying in real time
-        # TODO [Lincoln] Option to save a replay (self.cursor_pos_history, adapted to include key states)
+        # TODO [Lincoln] Option to save a replay (self.agent_history)
 
         # Prepare for next step
         self.current_timestep += 1
 
-        return observation, reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
+        # Additional return info
+        info: dict[str, Any] = {
+            "time":self.current_time,
+            "accuracy":self.current_accuracy,
+        }
+        if terminated:
+            info["agent_history"] = self.agent_history
+
+        return observation, reward, terminated, truncated, info
 
     def get_target(self, offset=0, split="prehit", check_visible=True):
         # Get the next upcoming object, plus an offset if provided
@@ -836,7 +849,7 @@ class OsuEnv(gym.Env):
                     render_obj(obj, opacity_factor=self.render_internal_model_opacity, render_as_internal_model=True)
 
         ## Draw cursor trail
-        for h in self.cursor_pos_history[-self.cursor_trail_length:]:
+        for h in self.agent_history[-self.cursor_trail_length:]:
             c = (int(h["x"]+self.margin), int(h["y"]+self.margin))  # relative to the window, not the playfield
             t = h["time"]
             dt = self.current_time - t
