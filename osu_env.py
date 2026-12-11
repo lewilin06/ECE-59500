@@ -46,7 +46,7 @@ class OsuEnv(gym.Env):
         self.reaction_time = 0.200  #in seconds
         self.focus_time = 0.350  #time in seconds after reaction time
         self.focus_window = 20.0
-        self.distance_focus_weight = 0.2  # NOTE: This is used differently now!!
+        self.distance_focus_weight = 0.1  # NOTE: This is used differently now!!
 
         self.rng = np.random.default_rng()
 
@@ -587,7 +587,7 @@ class OsuEnv(gym.Env):
                     case _:
                         Exception("Unknown value of attribute 'attr.observation.object_position':", attr.observation.object_position)
                 time_delta = (obj["time"] - self.current_time)/self.time_delta_max/self.timewarp
-                object_radius = obj["radius"]/self.width            #radius of circle shouldn't exceed screen width
+                object_radius = (obj["radius"] + focus_scale)/self.width            #radius of circle shouldn't exceed screen width
                 object_valid = 1.0 if obj["state"]==0 else 0.0  # used solely to ignore state -1 (upcoming objects can otherwise only have state 0)
 
             ## Case: Has not yet noticed the object
