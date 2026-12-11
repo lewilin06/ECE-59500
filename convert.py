@@ -81,6 +81,7 @@ def load_osu_beatmap(file_path, target_width=512, target_height=384):
 
                 if is_circle or is_slider:
                     hit_objects.append({
+                        "id": len(hit_objects),
                         "x": float(scaled_x),
                         "y": float(scaled_y),
                         "time": float(time_sec),
@@ -121,7 +122,7 @@ def generate_osu_beatmap(width=512, height=384, notes=65, bpm=120, t_init=1.0, s
     stream_direction, stream_angle, stream_velocity = sample_stream_parameters()
 
     hit_objects = []
-    for i in range(notes):
+    for _ in range(notes):
 
         time_snap = (time-t_init)/frequency % 1.0
         if (np.random.rand() < 0.6) and (time_snap <= 0.001 or time_snap >= 0.999):
@@ -155,6 +156,7 @@ def generate_osu_beatmap(width=512, height=384, notes=65, bpm=120, t_init=1.0, s
         pos = (x, y)
 
         hit_objects.append({
+            "id": len(hit_objects),
             "x": x,
             "y": y,
             "time": time,

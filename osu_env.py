@@ -33,10 +33,20 @@ class OsuEnv(gym.Env):
         self.margin = margin
         self.max_objects = max_objects
 
-        self.reaction_time = 0.2    #in seconds
-        self.focus_time = 0.5  #time in seconds after reaction time
-        self.focus_window = 20.0
-        self.distance_focus_weight = 0.8
+        ## Rendering settings:
+        self.render_300s = True  # NOTE: Change to false if hit judgments clutter the playfield too much
+        self.render_internal_model = True  # Overlays observations on top of the existing render
+        self.render_internal_model_ignore_invalid = True  # Ignores padding objects
+        self.render_internal_model_opacity = 0.3
+
+        # Agent takes [self.reaction_time] seconds to notice the object, then an additional [self.focus_time] seconds to fully draw their focus to it.
+        self.internal_model = None
+        self.current_observation_noise_object_position = None
+
+        self.reaction_time = 0.200  #in seconds
+        self.focus_time = 0.350  #time in seconds after reaction time
+        self.focus_window = 0.0  # TODO revert this (was 20.0)
+        self.distance_focus_weight = 0.0  # NOTE: This is used differently now!!  TODO revert this (was 0.2)
 
         self.rng = np.random.default_rng()
 
@@ -184,6 +194,8 @@ class OsuEnv(gym.Env):
             cs = self.rng.uniform(0,11)
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm,cs = cs) # default map generation
         self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": len(self.hit_objects)}
+
+        self.current_observation_noise_object_position = np.zeros((len(self.hit_objects), 2), dtype=np.float32)
 
         if options and "replay" in options:
             self.replay = options["replay"]
@@ -449,6 +461,16 @@ class OsuEnv(gym.Env):
             assert 0 <= index <= len(self.hit_objects)
         return self.hit_objects[start_index:end_index]
 
+
+    def get_padding_observation_object(self):
+        assert attr.observation.object_position == "relative"
+        pos_x, pos_y = (0, 0)  # No change in position relative to the previous object
+        time_delta = 1  # Normalized: Equivalent to self.time_delta_max
+        object_radius = 1  # Normalized: Equivalent to self.width
+        object_valid = 0
+        new_observation = [pos_x, pos_y, time_delta, object_radius, object_valid]
+        return new_observation
+
     # NOTE: This function has now been integrated into the broader _get_obs(), and is thus no longer used. Keeping here just in case. TODO is this needed?
     def _get_motor_obs(self):
         target = self.get_target()
@@ -474,7 +496,9 @@ class OsuEnv(gym.Env):
         ## Get rendered upcoming objects
         upcoming = []
         for obj in self.get_split("prehit", "prerender"):
-            upcoming.append(obj)
+            screen_time = self.approach_time - (obj["time"] - self.current_time)
+            if screen_time > self.reaction_time:
+                upcoming.append(obj)
             if len(upcoming) >= self.max_objects:
                 break
 
@@ -503,39 +527,67 @@ class OsuEnv(gym.Env):
 
         prev_x, prev_y = self.cursor_pos
         for obj in upcoming:
-            screen_time = self.approach_time - (obj["time"]-self.current_time)
-            if screen_time > self.focus_time:
-                cur_x, cur_y = obj["x"], obj["y"]
+            screen_time = (self.approach_time - (obj["time"]-self.current_time))/self.timewarp
+            if obj["state"]==0 and screen_time > self.reaction_time:
+                time_since_reaction = (screen_time - self.reaction_time)/self.timewarp
+
+                ## Case: Focus has converged fully  [NOTE: I believe this conflicts with the usage of distance-based noise], so I've disabled this case for now]
+                if False: # screen_time > self.reaction_time + self.focus_time:
+                    cur_x, cur_y = obj["x"], obj["y"]
+
+                ## Case: Noticed the object, but has not fully focused on it  (self.reaction_time < screen_time < self.reaction_time + self.focus_time)
+                # Focus-induced noise: Decreases exponentially from
+                else:
+                    ## Assumption: The agent's focus is roughly centered on the cursor
+                    # [ATTRIBUTE] NOTE: Could experiment with having the agent control their center of focus (i.e. where their eyes are pointed) by expanding the action space
+                    object_location = np.array([obj["x"],obj["y"]])
+                    cursor_location = np.array([self.cursor_pos[0],self.cursor_pos[1]])
+                    distance = np.linalg.norm(object_location-cursor_location)
+
+                    ## Build and apply the focus-induced noise
+                    distance_weight = self.distance_focus_weight
+                    time_weight = 1.0
+                    # penalties range from 0.0 to 1.0
+                    time_penalty_log = 0.0 if (self.focus_time==0) else max(0.0, min(1.0, (self.focus_time-time_since_reaction)/self.focus_time))
+                    # exponent ranges from -5.0 to 0.0;  hence, e^x ranges from about 0.01 to 1.0
+                    exponent = 5.0 * min(0.0, (time_weight*time_penalty_log) - 1)
+                    focus_scale = self.focus_window*np.exp(exponent) + distance_weight*distance
+
+                    id = obj["id"]
+                    current_noise = self.current_observation_noise_object_position[id]
+                    current_noise_norm = np.linalg.norm(current_noise)
+                    for i in range(2):
+                        sigma_old = current_noise[i]
+                        sigma_new = self.rng.normal(scale=focus_scale)
+                        momentum = 0.0 if (self.reaction_time==0.0 or current_noise_norm==0.0) else max(0.0, 1-self.dt/self.reaction_time)  # in [0, 1)
+                        current_noise[i] = momentum*sigma_old + (1-momentum)*sigma_new
+
+                    cur_x, cur_y = obj["x"]+current_noise[0], obj["y"]+current_noise[1]
+                    self.current_observation_noise_object_position[id] = current_noise
+
+                ## Build observation
+                match attr.observation.object_position:
+                    case "absolute":
+                        pos_x, pos_y = self.normalize_position(cur_x, cur_y)
+                    case "relative":
+                        pos_x, pos_y = self.normalize_distance(cur_x - prev_x, cur_y - prev_y)
+                    case _:
+                        Exception("Unknown value of attribute 'attr.observation.object_position':", attr.observation.object_position)
+                time_delta = (obj["time"] - self.current_time)/self.time_delta_max/self.timewarp
+                object_radius = obj["radius"]/self.width            #radius of circle shouldn't exceed screen width
+                object_valid = 1.0 if obj["state"]==0 else 0.0  # used solely to ignore state -1 (upcoming objects can otherwise only have state 0)
+
+            ## Case: Has not yet noticed the object
             else:
-                object_location = np.array([obj["x"],obj["y"]])
-                cursor_location = np.array([self.cursor_pos[0],self.cursor_pos[1]])
-                distance = np.linalg.norm(object_location-cursor_location)
-                distance_weight = 5*self.distance_focus_weight  #e^-x is roughly 1% at x=5
-                time_weight = 5*self.distance_focus_weight
-                exponent = -1.0*time_weight*((screen_time-self.reaction_time)-self.focus_time)/self.focus_time - distance_weight*(self.width-distance)/self.width
-                focus_scale = self.focus_window*np.exp(exponent)
-                cur_x,cur_y = self.rng.normal(loc=obj["x"],scale = focus_scale),self.rng.normal(loc=obj["y"],scale = focus_scale)
-            match attr.observation.object_position:
-                case "absolute":
-                    pos_x, pos_y = self.normalize_position(cur_x, cur_y)
-                case "relative":
-                    pos_x, pos_y = self.normalize_distance(cur_x - prev_x, cur_y - prev_y)
-                case _:
-                    Exception("Unknown value of attribute 'attr.observation.object_position':", attr.observation.object_position)
-            time_delta = (obj["time"] - self.current_time)/self.time_delta_max/self.timewarp
-            object_radius = obj["radius"]/self.width            #radius of circle shouldn't exceed screen width
-            object_state = 1.0 if obj["state"]==0 else 0.0  # used solely to ignore state -1 (upcoming objects can otherwise only have state 0)
-            new_observation = [pos_x, pos_y, time_delta, object_radius, object_state]
-            if screen_time>self.reaction_time:
-                obs_list.extend(new_observation)  # ADD OBSERVATIONS: 5*self.max_objects
-            else:
-                obs_list.extend([0,0,1,1,0]) #same as padding state
+                cur_x, cur_y = 0, 0
+                pos_x, pos_y, time_delta, object_radius, object_valid = self.get_padding_observation_object()
+
+            new_observation = [pos_x, pos_y, time_delta, object_radius, object_valid]
+            obs_list.extend(new_observation)  # ADD OBSERVATIONS: 5*self.max_objects
             prev_x, prev_y = cur_x, cur_y
 
-        #for o in obs_list:  # The observation space uses a constant, normalized bound. Ensure it is not broken
-        #    assert -1.0 <= o <= 1.0
-        observation = np.clip(np.array(obs_list, dtype=np.float32), self.observation_space.low, self.observation_space.high)
-        return observation
+        self.internal_model = np.clip(np.array(obs_list, dtype=np.float32), self.observation_space.low, self.observation_space.high)
+        return self.internal_model
 
 
     # [ATTRIBUTE] self.attributes.observation (for all of these rendering statistics)
@@ -667,38 +719,38 @@ class OsuEnv(gym.Env):
                 "hit_50"            : (210, 130, 30), # orange
                 "miss"              : (190, 50, 50), # red
             },
+            "internal_model" : {
+                "hit_circle"        : (0, 0, 150), # blue; dark
+                "hit_circle_border" : (70, 70, 255), # blue; light
+                "approach_circle"   : (50, 50, 200), # blue
+            },
         }
-
-        render_300s = True  # NOTE: Change to false if hit judgments clutter the playfield too much
 
 
         canvas = pygame.Surface((self.width+2*self.margin, self.height+2*self.margin))
         canvas.fill(colors["playfield"]["bg"])
 
-        # Draw playfield border
-        pygame.draw.polygon(canvas, colors["playfield"]["playfield_border"], ((self.margin, self.margin), (self.margin+self.width, self.margin), (self.margin+self.width, self.margin+self.height), (self.margin, self.margin+self.height)), 2)
 
-        # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
-
-        ## Draw hit objects
-        to_render = self.get_split(start="posthit", end="prerender")
-        to_render.reverse()
-
-        for obj in to_render:
+        def render_obj(obj, render_canvas=canvas, opacity_factor=1.0, render_as_internal_model=False, render_as_shape=None):
+            # TODO [Lincoln] implement render_as_shape for visual clarity (?)
+            if render_as_shape:
+                assert render_as_internal_model
             match obj["state"]:
                 case 0:  # upcoming
+                    col_hit_obj = colors["internal_model"] if render_as_internal_model else colors["hit_objects"]
+
                     time_to_hit = obj["time"] - self.current_time
                     hit_circle_opacity, approach_circle_opacity = list(self._get_opacity(obj).values())
                     object_center = (int(obj["x"]+self.margin), int(obj["y"]+self.margin))
 
                     # draw hit circle
-                    draw_circle_alpha(canvas, colors["hit_objects"]["hit_circle"], object_center, int(obj["radius"])-int(0.08*obj["radius"]+1), alpha=0.75*hit_circle_opacity)
-                    draw_circle_alpha(canvas, colors["hit_objects"]["hit_circle_border"], object_center, int(obj["radius"]), int(0.08*obj["radius"]+1), alpha=hit_circle_opacity)
+                    draw_circle_alpha(canvas, col_hit_obj["hit_circle"], object_center, int(obj["radius"])-int(0.08*obj["radius"]+1), alpha=0.75*hit_circle_opacity)
+                    draw_circle_alpha(canvas, col_hit_obj["hit_circle_border"], object_center, int(obj["radius"]), int(0.08*obj["radius"]+1), alpha=hit_circle_opacity)
 
                     # draw approach circle
                     if time_to_hit > 0:
                         approach_circle_radius = int(obj["radius"] * (1 + 3*max(0, time_to_hit)/self.approach_time))
-                        draw_circle_alpha(canvas, colors["hit_objects"]["approach_circle"], object_center, approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)
+                        draw_circle_alpha(canvas, col_hit_obj["approach_circle"], object_center, approach_circle_radius, int(approach_circle_radius/30)+1, alpha=approach_circle_opacity)
 
                 case 1:  # missed
                     dt = self.current_time - obj["time"]
@@ -706,7 +758,7 @@ class OsuEnv(gym.Env):
                     draw_circle_alpha(canvas, colors["hit_objects"]["miss"], (int(obj["x"]+self.margin), int(obj["y"]+self.margin)), 6, alpha=alpha)
 
                 case state if obj["state"] in {2, 3, 4}:  # hit
-                    if not (state == 2 and not render_300s):
+                    if not (state == 2 and not self.render_300s):
                         dt = self.current_time - obj["time_hit"]
                         alpha = 1.0 * min(1, ((1 - dt/self.judgement_visibility_time)/0.4)**3)
                         hit_type = f"hit_{OsuEnv.state_to_hit_type[state]}"
@@ -718,6 +770,56 @@ class OsuEnv(gym.Env):
 
                 case _:  # unknown state
                     Exception("Unknown hitobject state")
+
+        def parse_internal_model(internal_model=self.internal_model, ignore_invalid=True):
+            assert attr.observation.object_position == "relative"
+            assert attr.action.aim.space == "acceleration"
+            hit_objects_perceived = []
+            obj_obs_start = 2
+            obj_obs_end = len(internal_model)
+            obs_per_obj = 5
+            x, y = self.cursor_pos
+            for start in range(obj_obs_start, obj_obs_end, obs_per_obj):
+                obj_obs = internal_model[start:start+obs_per_obj]  # [pos_x, pos_y, time_delta, object_radius, object_valid]
+                x_delta_norm, y_delta_norm, time_delta_norm, radius_norm, valid_float = obj_obs
+                x_delta, y_delta = self.unnormalize_distance(x_delta_norm, y_delta_norm)
+                time_delta_igt = time_delta_norm*self.time_delta_max*self.timewarp
+                x += x_delta
+                y += y_delta
+                time = time_delta_igt + self.current_time
+                radius = radius_norm*self.width
+                valid = (valid_float==1.0)
+                if not (not valid and ignore_invalid):
+                    obj = {
+                        "x": x,
+                        "y": y,
+                        "time": time,
+                        "radius": radius,
+                        "state": 0
+                    }
+                    hit_objects_perceived.append(obj)
+            return hit_objects_perceived
+
+
+        # Draw playfield border
+        pygame.draw.polygon(canvas, colors["playfield"]["playfield_border"], ((self.margin, self.margin), (self.margin+self.width, self.margin), (self.margin+self.width, self.margin+self.height), (self.margin, self.margin+self.height)), 2)
+
+        # TODO [Lincoln] Look into smooth graphics with pygame.gfxdraw (to avoid missing pixels in composed geometry)
+
+        ## Draw hit objects
+        to_render = self.get_split(start="posthit", end="prerender")
+        to_render.reverse()
+
+        ## Render true hit objects
+        for obj in to_render:
+            render_obj(obj)
+
+        ## Render perceived hit objects
+        if self.render_internal_model and self.internal_model is not None:
+            to_render = parse_internal_model(self.internal_model, ignore_invalid=self.render_internal_model_ignore_invalid)
+            to_render.reverse()
+            for obj in to_render:
+                render_obj(obj, opacity_factor=self.render_internal_model_opacity, render_as_internal_model=True)
 
         ## Draw cursor trail
         for h in self.cursor_pos_history[-self.cursor_trail_length:]:

@@ -11,7 +11,7 @@ from stable_baselines3 import PPO
 
 # Some environment parameters
 width, height = (512, 384)
-max_objects = 3  # TODO revert to 4
+max_objects = 3
 
 
 def train(timesteps=100_000, lr=3e-4):
