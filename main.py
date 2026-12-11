@@ -124,7 +124,7 @@ if __name__ == "__main__":
 
     #train(timesteps=500_000, lr=3e-4)
 
-    action_sources = np.array(["replay", "model", "hardcoded"])  # subset of ["replay", "model", "hardcoded"]
+    action_sources = np.array(["replay", "model"])  # subset of ["replay", "model", "hardcoded"]
     save_replays = True
     for map_path in map_paths:
         for action_source in action_sources:
