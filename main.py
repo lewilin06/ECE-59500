@@ -32,7 +32,7 @@ def train(timesteps=100_000, lr=3e-4):
 def run_test(map_path:str=None, replay_paths:list[str]=None, generate_map:bool=True, action_source:str="model", deterministic_policy:bool=True):
     env = OsuEnv(render_mode="human", width=width, height=height, max_objects=max_objects)
 
-    num_episodes = 3
+    num_episodes = 1
     if action_source=="replay":
         num_episodes = len(replay_paths)
 
