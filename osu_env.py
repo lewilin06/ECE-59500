@@ -39,14 +39,14 @@ class OsuEnv(gym.Env):
         self.render_internal_model_ignore_invalid = True  # Ignores padding objects
         self.render_internal_model_opacity = 0.3
 
-        # Agent takes [self.reaction_time] seconds to notice the object, then an additional [self.focus_time] seconds to fully draw their focus to it.
         self.internal_model = None
         self.current_observation_noise_object_position = None
 
+        # Agent takes [self.reaction_time] seconds to notice the object, then an additional [self.focus_time] seconds to fully draw their focus to it.
         self.reaction_time = 0.200  #in seconds
         self.focus_time = 0.350  #time in seconds after reaction time
-        self.focus_window = 0.0  # TODO revert this (was 20.0)
-        self.distance_focus_weight = 0.0  # NOTE: This is used differently now!!  TODO revert this (was 0.2)
+        self.focus_window = 20.0
+        self.distance_focus_weight = 0.2  # NOTE: This is used differently now!!
 
         self.rng = np.random.default_rng()
 
@@ -175,6 +175,7 @@ class OsuEnv(gym.Env):
         # If a beatmap file path is provided in options, load it. Otherwise, use random procedural generation.
         if options and "beatmap_path" in options:
             self.hit_objects, self.map_params = load_osu_beatmap(options["beatmap_path"], self.width, self.height)
+            self.map_params["ar"] = 8
             self.approach_time = ar_to_seconds(self.map_params["ar"])
             self.error_window_300, self.error_window_100, self.error_window_50 = od_to_hitwindows(self.map_params["od"])
         elif options and "beatmap_generation_options" in options:  # assumes *all* options are provided
@@ -192,6 +193,15 @@ class OsuEnv(gym.Env):
             notes = 50  #hardcoding to 50 for better reward understanding
             bpm = self.rng.integers(low=10,high=300)
             cs = self.rng.uniform(0,11)
+            if True:
+                rng = self.rng.uniform(0,1)
+                if rng < 0.80:  # normal approach rate
+                    self.map_params["ar"] = self.rng.uniform(8,10.5)
+                elif rng < 0.95:  # low approach rate
+                    self.map_params["ar"] = self.rng.uniform(0, 8)
+                else:  # high approach rate
+                    self.map_params["ar"] = self.rng.uniform(10.5, 11)
+                self.approach_time = ar_to_seconds(self.map_params["ar"])
             self.hit_objects = generate_osu_beatmap(width=self.width, height=self.height, notes=notes, bpm=bpm,cs = cs) # default map generation
         self.hit_object_splits = {"postrender": 0, "posthit": 0, "prehit": 0, "prerender": 0, "end": len(self.hit_objects)}
 
@@ -428,6 +438,9 @@ class OsuEnv(gym.Env):
         terminated = (self.hit_object_splits["posthit"]==len(self.hit_objects))  # all objects have been hit (or missed) and finished rendering
         truncated = False
 
+        # Get the observation (must come before rendering!)
+        observation = self._get_obs()
+
         # Render the new frame
         if self.render_mode == "human":
             self.render() # Render in real time
@@ -437,7 +450,7 @@ class OsuEnv(gym.Env):
         # Prepare for next step
         self.current_timestep += 1
 
-        return self._get_obs(), reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
+        return observation, reward, terminated, truncated, {"time": self.current_time, "accuracy":self.current_accuracy}
 
     def get_target(self, offset=0, split="prehit", check_visible=True):
         # Get the next upcoming object, plus an offset if provided
@@ -817,9 +830,10 @@ class OsuEnv(gym.Env):
         ## Render perceived hit objects
         if self.render_internal_model and self.internal_model is not None:
             to_render = parse_internal_model(self.internal_model, ignore_invalid=self.render_internal_model_ignore_invalid)
-            to_render.reverse()
-            for obj in to_render:
-                render_obj(obj, opacity_factor=self.render_internal_model_opacity, render_as_internal_model=True)
+            if to_render is not None:
+                to_render.reverse()
+                for obj in to_render:
+                    render_obj(obj, opacity_factor=self.render_internal_model_opacity, render_as_internal_model=True)
 
         ## Draw cursor trail
         for h in self.cursor_pos_history[-self.cursor_trail_length:]:
