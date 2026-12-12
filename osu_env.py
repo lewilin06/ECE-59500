@@ -141,7 +141,7 @@ class OsuEnv(gym.Env):
         self.total_reward = 0.0
         self.reward_params = {  # NOTE: weights are not necessarily representative of the true relative weight each factor is given in the final reward value
             "hit_results_weight": 1.0,
-            "hit_results_values": [None, -5.0, +10.0, +1.0, 0.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
+            "hit_results_values": [None, 0.0, +10.0, +1.0, 0.0],  # state 2 should always give +1.0 reward (adjust further via "hit_results_weight")
             "distance_weight": 0.2,
             "distance_time_cutoff": 0.3,  # [0.0, 1.0)
             "distance_time_dependence": 15.0,
