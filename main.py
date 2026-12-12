@@ -12,7 +12,7 @@ from stable_baselines3 import PPO
 
 # Some environment parameters
 width, height = (512, 384)
-max_objects = 2
+max_objects = 3
 
 # Rediscretization for reconstructed replays
 reconstructed_replay_dt = 1/60
